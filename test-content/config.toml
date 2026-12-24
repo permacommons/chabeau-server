@@ -32,6 +32,9 @@ max_items = 3
 enabled = true
 max_items = 3
 
+[content."terminal-edge-cases"]
+enabled = true
+
 [commands]
 # Command pattern mappings for different content types
 
@@ -69,6 +72,10 @@ emoji_triple = "&&&"
 intl_single = "~"
 intl_double = "~~"
 intl_triple = "~~~"
+
+# Terminal edge case commands
+edge_random = "^"
+edge_list = "^^"
 
 [settings]
 # Global settings for content management

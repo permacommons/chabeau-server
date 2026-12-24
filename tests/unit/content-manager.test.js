@@ -101,7 +101,8 @@ describe('ContentManager', () => {
         'tables': [],
         'links': {},
         'terminal-breaking-emoji': [],
-        'international-text': []
+        'international-text': [],
+        'terminal-edge-cases': []
       });
     });
   });
@@ -247,7 +248,7 @@ Profit is the stand-up routine; risk is the heckler.`
     });
 
     it('should filter code blocks by language', () => {
-      const selected = contentManager._selectRandomContent('code-blocks', 1, { language: 'python' });
+      const selected = contentManager._selectRandomContent('code-blocks', 1, 'python');
       expect(selected).toHaveLength(1);
       expect(selected[0].subcategory).toBe('python');
     });
@@ -462,7 +463,6 @@ Cashflow is just cardio with invoices. 💪💰`
       await fs.writeFile(filePath, 'test content');
       
       // Mock fs.readFile to throw an error
-      const originalReadFile = fs.readFile;
       vi.spyOn(fs, 'readFile').mockRejectedValueOnce(new Error('Permission denied'));
       
       await contentManager.loadContent();

@@ -68,7 +68,7 @@ Perfect for testing "re-generate reply" functionality with varied content.
 - `@@` - Three random code blocks in various programming languages
 - `@@@` - Five random code blocks in various programming languages
 
-Each code block is formatted as a fenced markdown code block with a brief explanation text. Supported languages include Python, SQL, Bash, JavaScript, HTML, CSS, Java, C++, Go, and Rust.
+Each code block is formatted as a fenced markdown code block. Supported languages include Python, SQL, Bash, JavaScript, HTML, CSS, Java, C++, Go, and Rust.
 
 
 ### Streaming Speed Control
@@ -81,8 +81,8 @@ Each code block is formatted as a fenced markdown code block with a brief explan
 
 ### Markdown Table Generation
 - `|` - Single random markdown table with varied content
-- `||` - 2-3 random markdown tables with varied content
-- `|||` - 3-4 random markdown tables with varied content
+- `||` - Three random markdown tables with varied content
+- `|||` - Four random markdown tables with varied content
 
 Each table includes different markdown formatting features like complex content, code snippets, links, line breaks, and various table structures for comprehensive testing.
 
@@ -113,6 +113,27 @@ Content featuring human-animal relationships with extensive use of emoji modifie
 - `~~~` - Three files with maximum script complexity
 
 Multilingual content testing complex text rendering including CJK (Chinese 中文, Japanese 日本語, Korean 한국어), RTL scripts (Arabic العربية, Hebrew עברית), South Asian scripts (Devanagari हिन्दी, Bengali বাংলা), Southeast Asian (Thai ไทย, Khmer ភាសាខ្មែរ), Cyrillic (Русский), and others. Features bidirectional text, multiple number systems (١٢٣ ๑๒๓ १२३), currency symbols (﷼ ₪ ₹ ฿), and complex tables mixing scripts.
+
+### Terminal Edge Cases
+- `^` - A random edge case
+- `^^` - List all edge cases
+- `^<name>` - One specific edge case, for reproducing a bug
+
+| Command | Failure mode it exposes |
+|---------|-------------------------|
+| `^ansi-escapes` | Escape sequences reaching the terminal: colors, screen clearing, title changes, mouse modes |
+| `^control-characters` | Carriage returns, backspaces, NUL, CRLF line endings |
+| `^deep-nesting` | Indentation using up the available width |
+| `^fence-confusion` | Nested, empty and unusual code fences |
+| `^invisible-characters` | Width miscalculation from zero-width characters, combining marks and bidi overrides |
+| `^long-unbroken-lines` | Wrapping of long words, URLs and wide characters |
+| `^malformed-markdown` | Unclosed or invalid markup, as seen mid-stream |
+| `^tabs-and-whitespace` | Tab expansion, trailing spaces and blank lines |
+| `^tall-output` | Scrolling, autoscroll and rendering speed |
+| `^unclosed-fence` | A reply cut off inside a code block |
+| `^wide-table` | Tables with more columns than fit |
+
+**Note:** `^ansi-escapes` and `^control-characters` send live control characters. If your client doesn't sanitize them, they can garble your terminal; run `reset` to recover.
 
 ### API Debugging Commands
 - `system` - Returns the system prompt from the API request (if any) in a markdown code block
@@ -190,7 +211,8 @@ test-content/
 ├── tables/                     # Markdown table examples
 ├── links/                      # Content with embedded links
 ├── terminal-breaking-emoji/    # Complex emoji with modifiers
-└── international-text/         # Multilingual and multi-script content
+├── international-text/         # Multilingual and multi-script content
+└── terminal-edge-cases/        # Input that commonly breaks TUIs
 ```
 
 #### Adding New Content
@@ -209,9 +231,11 @@ test-content/
 
 **International Text:** Add `.md` files to `test-content/international-text/`. Include content in various scripts (CJK, Arabic, Hebrew, Devanagari, Thai, Cyrillic, etc.) with bidirectional text, multiple number systems, and mixed-script tables.
 
+**Terminal Edge Cases:** Add `.md` files to `test-content/terminal-edge-cases/`. The filename without its extension becomes the `^<name>` command, so use only lowercase letters, digits and hyphens. Write control characters as `\u{1b}`-style escapes.
+
 #### Configuration
 
-The `test-content/config.toml` file controls content categories, command mappings, and system settings. The system automatically discovers new content files without requiring configuration changes.
+The `test-content/config.toml` file documents the content categories and commands. Only the `max_paragraphs` settings currently affect behavior. The system automatically discovers new content files without requiring configuration changes.
 
 #### File Organization Standards
 
@@ -239,6 +263,7 @@ The server is organized into focused, single-responsibility modules:
   - **`links/`** - Content with various link formats
   - **`terminal-breaking-emoji/`** - Complex emoji with modifiers and ZWJ sequences
   - **`international-text/`** - Multilingual content with diverse scripts
+  - **`terminal-edge-cases/`** - Input that commonly breaks TUIs
 
 ## Development
 
@@ -246,7 +271,11 @@ The server is organized into focused, single-responsibility modules:
 
 The server uses minimal dependencies:
 - **`smol-toml`** - TOML configuration file parsing
-- Node.js built-in modules (`http`, `url`, `fs`, `path`)
+- Node.js built-in modules (`http`, `fs`, `path`)
+
+### Request Log
+
+The server appends every request, including headers and message bodies, to `eliza.log` in the working directory. Headers are logged unredacted, so don't send real API keys.
 
 ### Modifying Content
 

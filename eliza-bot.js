@@ -1,11 +1,36 @@
 // ELIZA chatbot implementation with content generation
 import ContentManager from './lib/content-manager.js';
 
+// Commands that return test content, keyed by exact user input
+const CONTENT_COMMANDS = {
+  '@': bot => bot.generateCodeBlocks(1),
+  '@@': bot => bot.generateCodeBlocks(3),
+  '@@@': bot => bot.generateCodeBlocks(5),
+  '!': bot => bot.contentManager.getLongResponse(1),
+  '!!': bot => bot.contentManager.getLongResponse(2),
+  '!!!': bot => bot.contentManager.getLongResponse(3),
+  '|': bot => bot.contentManager.getMarkdownTable(1),
+  '||': bot => bot.contentManager.getMarkdownTable(3),
+  '|||': bot => bot.contentManager.getMarkdownTable(4),
+  '$': bot => bot.contentManager.getRichMarkdown(1),
+  '$$': bot => bot.contentManager.getRichMarkdown(2),
+  '$$$': bot => bot.contentManager.getRichMarkdown(3),
+  '%': bot => bot.contentManager.getLinkedContent(1),
+  '%%': bot => bot.contentManager.getLinkedContent(2),
+  '%%%': bot => bot.contentManager.getLinkedContent(3),
+  '&': bot => bot.contentManager.getTerminalBreakingEmoji(1),
+  '&&': bot => bot.contentManager.getTerminalBreakingEmoji(2),
+  '&&&': bot => bot.contentManager.getTerminalBreakingEmoji(3),
+  '~': bot => bot.contentManager.getInternationalText(1),
+  '~~': bot => bot.contentManager.getInternationalText(2),
+  '~~~': bot => bot.contentManager.getInternationalText(3),
+  '^': bot => bot.contentManager.getTerminalEdgeCase(),
+  '^^': bot => bot.listTerminalEdgeCases()
+};
+
 class ElizaBot {
-  constructor() {
-    // Initialize ContentManager for filesystem-based content
-    this.contentManager = new ContentManager('./test-content');
-    this.contentLoaded = false;
+  constructor(contentPath = './test-content') {
+    this.contentManager = new ContentManager(contentPath);
     this.patterns = [
       {
         pattern: /I need (.*)/i,
@@ -274,38 +299,17 @@ class ElizaBot {
       "How do you feel when you say that?"
     ];
 
-    // Initialize content loading during startup
-    this._initializeContent();
-  }
-
-  /**
-   * Initialize content loading from filesystem
-   * @private
-   */
-  async _initializeContent() {
-    try {
-      await this.contentManager.loadContent();
-      this.contentLoaded = true;
-      console.log('ElizaBot: Content loading completed successfully');
-    } catch (error) {
-      console.error('ElizaBot: Failed to load content. Control commands will return empty output until content files are provided:', error.message);
-      this.contentLoaded = false;
-    }
+    // Resolves once content loading has finished; loadContent() handles and
+    // logs its own failures, so this never rejects.
+    this.ready = this.contentManager.loadContent();
   }
 
   respond(input, context = {}) {
     const cleanInput = input.trim();
 
-    // Handle control patterns
-    const controlResponse = this.handleControlPatterns(cleanInput, context);
-    if (controlResponse !== null && controlResponse !== undefined) {
-      return controlResponse;
-    }
-
-    // Handle code block generation patterns
-    const codeBlockResponse = this.handleCodeBlockPatterns(cleanInput);
-    if (codeBlockResponse !== null && codeBlockResponse !== undefined) {
-      return codeBlockResponse;
+    const commandResponse = this.handleCommands(cleanInput, context);
+    if (commandResponse !== null) {
+      return commandResponse;
     }
 
     // Handle ELIZA response patterns
@@ -328,7 +332,26 @@ class ElizaBot {
     });
   }
 
-  handleControlPatterns(input, context = {}) {
+  /**
+   * Handle command input
+   * @returns {string|null} Response, or null if the input is not a command
+   */
+  handleCommands(input, context = {}) {
+    if (Object.hasOwn(CONTENT_COMMANDS, input)) {
+      return CONTENT_COMMANDS[input](this);
+    }
+
+    // Request one edge case by name, e.g. ^ansi-escapes
+    const edgeCase = input.match(/^\^([a-z0-9-]+)$/i);
+    if (edgeCase) {
+      return this.contentManager.getTerminalEdgeCase(edgeCase[1].toLowerCase())
+        || this.listTerminalEdgeCases();
+    }
+
+    return this.handleDebugCommands(input, context) ?? this.handleTimingCommands(input);
+  }
+
+  handleDebugCommands(input, context) {
     // System and raw API payload commands
     if (input === 'system') {
       const systemMessage = context.systemPrompt;
@@ -348,6 +371,10 @@ class ElizaBot {
       }
     }
 
+    return null;
+  }
+
+  handleTimingCommands(input) {
     // Speed control patterns
     if (input === '>>>') {
       global.streamingSpeedMultiplier = 100;
@@ -436,94 +463,7 @@ class ElizaBot {
       }
     }
 
-    // Long response patterns
-    if (input === '!!!') {
-      return this.generateLongResponse(3);
-    }
-    if (input === '!!') {
-      return this.generateLongResponse(2);
-    }
-    if (input === '!') {
-      return this.generateLongResponse(1);
-    }
-
-    // Markdown table patterns
-    if (input === '|||') {
-      return this.generateMarkdownTables(4);
-    }
-    if (input === '||') {
-      return this.generateMarkdownTables(3);
-    }
-    if (input === '|') {
-      return this.generateMarkdownTables(1);
-    }
-
-    // Rich markdown patterns
-    if (input === '$$$') {
-      return this.generateRichMarkdown(3);
-    }
-    if (input === '$$') {
-      return this.generateRichMarkdown(2);
-    }
-    if (input === '$') {
-      return this.generateRichMarkdown(1);
-    }
-
-    // Link generation patterns
-    if (input === '%%%') {
-      return this.generateLinkedContent(3);
-    }
-    if (input === '%%') {
-      return this.generateLinkedContent(2);
-    }
-    if (input === '%') {
-      return this.generateLinkedContent(1);
-    }
-
-    // Terminal-breaking emoji patterns
-    if (input === '&&&') {
-      return this.generateTerminalBreakingEmoji(3);
-    }
-    if (input === '&&') {
-      return this.generateTerminalBreakingEmoji(2);
-    }
-    if (input === '&') {
-      return this.generateTerminalBreakingEmoji(1);
-    }
-
-    // International text patterns
-    if (input === '~~~') {
-      return this.generateInternationalText(3);
-    }
-    if (input === '~~') {
-      return this.generateInternationalText(2);
-    }
-    if (input === '~') {
-      return this.generateInternationalText(1);
-    }
-
-    // No control pattern matched
     return null;
-  }
-
-  handleCodeBlockPatterns(input) {
-    // Code block generation patterns
-    if (input === '@@@') {
-      return this.generateCodeBlocks(5);
-    }
-    if (input === '@@') {
-      return this.generateCodeBlocks(3);
-    }
-    if (input === '@') {
-      return this.generateCodeBlocks(1);
-    }
-
-    // No code block pattern matched
-    return null;
-  }
-
-  generateLongResponse(paragraphs) {
-    return this.contentManager.getLongResponse(paragraphs);
   }
 
   generateCodeBlocks(count) {
@@ -537,26 +477,13 @@ class ElizaBot {
     return result.join('\n\n');
   }
 
-  generateMarkdownTables(count) {
-    return this.contentManager.getMarkdownTable(count);
+  listTerminalEdgeCases() {
+    const names = this.contentManager.getTerminalEdgeCaseNames();
+    if (names.length === 0) {
+      return 'No terminal edge cases are available.';
+    }
+    return `Available terminal edge cases:\n\n${names.map(name => `- \`^${name}\``).join('\n')}`;
   }
-
-  generateRichMarkdown(count) {
-    return this.contentManager.getRichMarkdown(count);
-  }
-
-  generateLinkedContent(complexity) {
-    return this.contentManager.getLinkedContent(complexity);
-  }
-
-  generateTerminalBreakingEmoji(count) {
-    return this.contentManager.getTerminalBreakingEmoji(count);
-  }
-
-  generateInternationalText(count) {
-    return this.contentManager.getInternationalText(count);
-  }
-
 }
 
 // Global variables for streaming control

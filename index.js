@@ -3,7 +3,7 @@ import { createServer } from './server.js';
 const PORT = process.env.PORT || 3000;
 
 // Start server
-const server = createServer(PORT);
+const server = createServer();
 
 server.listen(PORT, () => {
   console.log(`Chabeau Server running on http://localhost:${PORT}`);

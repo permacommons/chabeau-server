@@ -4,7 +4,7 @@ This guide explains how to manage test content in the ELIZA chatbot server's fil
 
 ## Overview
 
-The content management system allows server developers to add new test content by simply adding files to organized directories. The system automatically discovers and loads content without requiring code changes or server restarts.
+The content management system allows server developers to add new test content by simply adding files to organized directories. The system automatically discovers and loads content at startup without requiring code changes. Restart the server to pick up new files.
 
 ## Directory Structure
 
@@ -25,7 +25,10 @@ test-content/
 ├── long-responses/             # *.txt files
 ├── rich-markdown/              # *.md files with rich markdown paragraphs
 ├── tables/                     # *.md files
-└── links/                      # *.txt, *.md files
+├── links/                      # *.txt, *.md files
+├── terminal-breaking-emoji/    # *.md files
+├── international-text/         # *.md files
+└── terminal-edge-cases/        # *.md files
 ```
 
 ## Adding New Content
@@ -169,6 +172,16 @@ The early days were marked by simple HTML pages, but visionaries like [Ted Nelso
 Today's web bears little resemblance to those early static pages. Modern frameworks, APIs, and interactive applications have created an ecosystem that would astound the pioneers. Yet the fundamental principles—open standards, universal access, and interconnected information—remain as relevant as ever.
 ```
 
+### Terminal Edge Cases
+
+Add input that breaks terminal UIs to `test-content/terminal-edge-cases/` as `.md` files.
+
+**File Requirements:**
+- One failure mode per file, named with lowercase letters, digits and hyphens; `long-lines.md` is served by `^long-lines`
+- State what correct rendering looks like, so a failure is easy to recognize
+- Write control characters as `\u{...}` escapes with a hexadecimal code point, such as `\u{1b}` for ESC. They are decoded when the file is loaded, in this category only. Raw control characters would garble editors and diffs; tabs are fine
+- Leading and trailing whitespace is trimmed before escapes are decoded
+
 ## Configuration Options
 
 The `test-content/config.toml` file controls system behavior:
@@ -217,23 +230,7 @@ link_advanced = "%%%"
 
 ### Configuration Effects
 
-**Disabling Categories:**
-```toml
-[content.code-blocks]
-enabled = false  # Disables all code block generation
-```
-
-**Limiting Languages:**
-```toml
-[content.code-blocks]
-languages = ["python", "javascript"]  # Only these languages will be used
-```
-
-**Custom Commands:**
-```toml
-[commands]
-code_single = "#"  # Changes @ command to # command
-```
+Only `max_paragraphs` (for `long-responses` and `rich-markdown`) currently changes behavior. The `enabled`, `languages`, `formats`, `complexity_levels`, `max_items`, `[commands]` and `[settings]` entries are descriptive: categories are discovered from the filesystem, and commands are defined in `eliza-bot.js`.
 
 ## File Naming Conventions
 
@@ -270,12 +267,10 @@ code_single = "#"  # Changes @ command to # command
 - Validate TOML syntax using an online validator
 - Ensure all required sections are present
 - Check that language names match directory names
-- Verify command patterns don't conflict
 
 **Missing Content Categories**
 - Ensure directories exist under `test-content/`
 - Add at least one file to each category directory
-- Check that category is enabled in `config.toml`
 - Verify file formats match category requirements
 
 **Performance Issues**
@@ -309,7 +304,7 @@ code_single = "#"  # Changes @ command to # command
 2. **Test Configuration:** Use a TOML validator before restarting the server
 3. **Verify File Structure:** Ensure directories and files match expected layout
 4. **Start Small:** Add one file at a time to identify problematic content
-5. **Use Fallbacks:** The system falls back to default content when files are unavailable
+5. **Check for Empty Replies:** Commands return an empty reply and log the expected path when content is unavailable
 
 ## Best Practices
 
