@@ -21,8 +21,10 @@
   },
   "files": [
     "index.js",
-    "server.js", 
+    "server.js",
     "eliza-bot.js",
+    "lib",
+    "test-content",
     "README.md"
   ]
 }

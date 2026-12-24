@@ -93,11 +93,8 @@ code_many = "@@@"`
     );
 
     // Create bot instance with test content path
-    bot = new ElizaBot();
-    bot.contentManager.contentPath = testContentPath;
-    
-    // Wait for content to load
-    await bot.contentManager.loadContent();
+    bot = new ElizaBot(testContentPath);
+    await bot.ready;
   });
   
   afterEach(async () => {
@@ -494,11 +491,8 @@ code_many = "@@@"`
   describe('Error Handling and Missing Content Behavior', () => {
     it('should handle content loading failures gracefully', async () => {
       // Create a bot with invalid content path
-      const invalidBot = new ElizaBot();
-      invalidBot.contentManager.contentPath = '/nonexistent/path';
-
-      // Try to load content (should fail)
-      await invalidBot.contentManager.loadContent();
+      const invalidBot = new ElizaBot('/nonexistent/path');
+      await invalidBot.ready;
 
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
@@ -551,7 +545,7 @@ code_many = "@@@"`
     it('should maintain exact same command patterns as before', () => {
       const commands = [
         '@', '@@', '@@@',
-        '!', '!!, !!!',
+        '!', '!!', '!!!',
         '|', '||', '|||',
         '%', '%%', '%%%',
         '>', '>>', '>>>',

@@ -1,279 +1,228 @@
 import http from 'http';
-import url from 'url';
 import fs from 'fs';
 import { ElizaBot } from './eliza-bot.js';
 
-// Create a write stream for logging
-const logStream = fs.createWriteStream('eliza.log', { flags: 'a' });
+const MODEL_ID = 'eliza-1.0';
+const BASE_TOKEN_INTERVAL_MS = 20; // 50 tokens/second
 
-// Initialize ELIZA bot
-const eliza = new ElizaBot();
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+};
 
-// Helper function to generate streaming response
-function streamResponse(res, content, isStreaming = false) {
+function sendJson(res, status, payload) {
+  res.writeHead(status, { 'Content-Type': 'application/json', ...CORS_HEADERS });
+  res.end(JSON.stringify(payload));
+}
+
+function sendError(res, status, message, extra = {}) {
+  sendJson(res, status, { error: { message, type: 'invalid_request_error', ...extra } });
+}
+
+function sendCompletion(res, content) {
+  const completionTokens = content.split(' ').length;
+  sendJson(res, 200, {
+    id: `chatcmpl-${Date.now()}`,
+    object: 'chat.completion',
+    created: Math.floor(Date.now() / 1000),
+    model: MODEL_ID,
+    choices: [{
+      index: 0,
+      message: { role: 'assistant', content },
+      finish_reason: 'stop'
+    }],
+    usage: {
+      prompt_tokens: 10,
+      completion_tokens: completionTokens,
+      total_tokens: 10 + completionTokens
+    }
+  });
+}
+
+function streamCompletion(res, content) {
   const id = `chatcmpl-${Date.now()}`;
   const created = Math.floor(Date.now() / 1000);
-
-  if (!isStreaming) {
-    // Non-streaming response
-    const response = {
+  const sendChunk = (delta, finishReason = null) => {
+    res.write(`data: ${JSON.stringify({
       id,
-      object: "chat.completion",
+      object: 'chat.completion.chunk',
       created,
-      model: "eliza-1.0",
-      choices: [{
-        index: 0,
-        message: {
-          role: "assistant",
-          content
-        },
-        finish_reason: "stop"
-      }],
-      usage: {
-        prompt_tokens: 10,
-        completion_tokens: content.split(' ').length,
-        total_tokens: 10 + content.split(' ').length
-      }
-    };
+      model: MODEL_ID,
+      choices: [{ index: 0, delta, finish_reason: finishReason }]
+    })}\n\n`);
+  };
 
-    res.writeHead(200, {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization'
-    });
-    res.end(JSON.stringify(response));
-    return;
-  }
-
-  // Streaming response
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
     'Connection': 'keep-alive',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+    ...CORS_HEADERS
   });
+  sendChunk({ role: 'assistant', content: '' });
 
-  // Split content into tokens (words)
-  const tokens = content.split(' ');
+  // Tokens are words, each keeping its trailing space
+  const tokens = content.split(/(?<= )/);
   let tokenIndex = 0;
+  const interval = Math.max(1, Math.floor(BASE_TOKEN_INTERVAL_MS / global.streamingSpeedMultiplier));
 
-  // Send initial chunk
-  const initialChunk = {
-    id,
-    object: "chat.completion.chunk",
-    created,
-    model: "eliza-1.0",
-    choices: [{
-      index: 0,
-      delta: {
-        role: "assistant",
-        content: ""
-      },
-      finish_reason: null
-    }]
-  };
-  res.write(`data: ${JSON.stringify(initialChunk)}\n\n`);
-
-  // Stream tokens at variable speed based on multiplier
-  // Base: 50 tokens/second (20ms per token)
-  const baseInterval = 20;
-  const actualInterval = Math.max(1, Math.floor(baseInterval / global.streamingSpeedMultiplier));
-
-  const streamInterval = setInterval(() => {
+  const timer = setInterval(() => {
     if (tokenIndex < tokens.length) {
-      const token = tokens[tokenIndex] + (tokenIndex < tokens.length - 1 ? ' ' : '');
-      const chunk = {
-        id,
-        object: "chat.completion.chunk",
-        created,
-        model: "eliza-1.0",
-        choices: [{
-          index: 0,
-          delta: {
-            content: token
-          },
-          finish_reason: null
-        }]
-      };
-      res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-      tokenIndex++;
-    } else {
-      // Send final chunk
-      const finalChunk = {
-        id,
-        object: "chat.completion.chunk",
-        created,
-        model: "eliza-1.0",
-        choices: [{
-          index: 0,
-          delta: {},
-          finish_reason: "stop"
-        }]
-      };
-      res.write(`data: ${JSON.stringify(finalChunk)}\n\n`);
-      res.write('data: [DONE]\n\n');
-      res.end();
-      clearInterval(streamInterval);
+      sendChunk({ content: tokens[tokenIndex++] });
+      return;
     }
-  }, actualInterval);
+    clearInterval(timer);
+    sendChunk({}, 'stop');
+    res.end('data: [DONE]\n\n');
+  }, interval);
+
+  // Stop generating if the client disconnects mid-stream
+  res.on('close', () => clearInterval(timer));
 }
 
-// Create HTTP server
-function createServer(port = 3000) {
+/**
+ * Get the text of a message's content, which the OpenAI API allows to be
+ * either a string or an array of typed parts.
+ * @returns {string|null} Text, or null if the content is neither
+ */
+function getContentText(content) {
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content
+      .filter(part => part?.type === 'text' && typeof part.text === 'string')
+      .map(part => part.text)
+      .join('\n');
+  }
+  return null;
+}
+
+function handleChatCompletion(req, res, body, eliza, logStream) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    sendError(res, 401, "You didn't provide an API key.", { code: 'invalid_api_key' });
+    return;
+  }
+  if (authHeader === 'Bearer badtoken') {
+    sendError(res, 401, 'Invalid API key provided.', { code: 'invalid_api_key' });
+    return;
+  }
+
+  let requestData;
+  try {
+    requestData = JSON.parse(body);
+  } catch {
+    sendError(res, 400, 'Invalid JSON in request body.');
+    return;
+  }
+  logStream.write(`Body: ${JSON.stringify(requestData, null, 2)}\n`);
+
+  const messages = requestData?.messages ?? [];
+  if (!Array.isArray(messages)) {
+    sendError(res, 400, "'messages' must be an array.");
+    return;
+  }
+
+  const lastMessage = messages.filter(msg => msg?.role === 'user').pop();
+  if (!lastMessage) {
+    sendError(res, 400, 'No user message found.');
+    return;
+  }
+
+  const input = getContentText(lastMessage.content);
+  if (input === null) {
+    sendError(res, 400, 'Message content must be a string or an array of content parts.');
+    return;
+  }
+
+  const systemMessage = messages.find(msg => msg?.role === 'system');
+  const response = eliza.respond(input, {
+    systemPrompt: getContentText(systemMessage?.content),
+    rawPayload: requestData
+  });
+
+  if (requestData.stream) {
+    streamCompletion(res, response);
+  } else {
+    sendCompletion(res, response);
+  }
+}
+
+/**
+ * Create the HTTP server
+ * @param {Object} options
+ * @param {ElizaBot} options.eliza - Bot that generates responses
+ * @param {string} options.logPath - File that requests are appended to
+ */
+function createServer({ eliza = new ElizaBot(), logPath = 'eliza.log' } = {}) {
+  const logStream = fs.createWriteStream(logPath, { flags: 'a' });
+  logStream.on('error', error => {
+    console.error(`Request logging to ${logPath} failed:`, error.message);
+  });
+
   const server = http.createServer((req, res) => {
-    const parsedUrl = url.parse(req.url, true);
-    const path = parsedUrl.pathname;
-    const method = req.method;
+    const { method } = req;
+    const path = req.url.split('?')[0];
 
-    // Log the request
-    const logEntry = `[${new Date().toISOString()}] ${method} ${path}\nHeaders: ${JSON.stringify(req.headers, null, 2)}\n`;
-    logStream.write('----------------------------------------------------------------------\n');
-    logStream.write(logEntry);
+    logStream.write(`${'-'.repeat(70)}\n[${new Date().toISOString()}] ${method} ${path}\nHeaders: ${JSON.stringify(req.headers, null, 2)}\n`);
 
-    // Handle CORS preflight requests
     if (method === 'OPTIONS') {
-      res.writeHead(200, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization'
-      });
+      res.writeHead(200, CORS_HEADERS);
       res.end();
       return;
     }
 
-    // Health check endpoint
     if (path === '/health' && method === 'GET') {
-      res.writeHead(200, {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*'
-      });
-      res.end(JSON.stringify({ status: 'healthy', timestamp: new Date().toISOString() }));
+      sendJson(res, 200, { status: 'healthy', timestamp: new Date().toISOString() });
       return;
     }
 
-    // Models endpoint
     if (path === '/v1/models' && method === 'GET') {
-      const models = {
-        object: "list",
+      sendJson(res, 200, {
+        object: 'list',
         data: [{
-          id: "eliza-1.0",
-          object: "model",
+          id: MODEL_ID,
+          object: 'model',
           created: 1677610602,
-          owned_by: "eliza-org",
+          owned_by: 'eliza-org',
           permission: [],
-          root: "eliza-1.0",
+          root: MODEL_ID,
           parent: null
         }]
-      };
-      res.writeHead(200, {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*'
       });
-      res.end(JSON.stringify(models));
       return;
     }
 
-    // Chat completions endpoint
     if (path === '/v1/chat/completions' && method === 'POST') {
-      let body = '';
-      req.on('data', chunk => {
-        body += chunk.toString();
-      });
-
+      // Decode only once complete: a chunk may end inside a multibyte character
+      const chunks = [];
+      req.on('data', chunk => chunks.push(chunk));
       req.on('end', () => {
-        // Add initial request latency
+        // Simulated request latency
         setTimeout(() => {
+          if (res.destroyed) {
+            return;
+          }
           try {
-            // Check authorization
-            const authHeader = req.headers.authorization;
-            if (!authHeader || !authHeader.startsWith('Bearer ')) {
-              res.writeHead(401, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({
-                error: {
-                  message: "You didn't provide an API key.",
-                  type: "invalid_request_error",
-                  code: "invalid_api_key"
-                }
-              }));
-              return;
-            }
-
-            const token = authHeader.substring(7);
-            if (token === 'badtoken') {
-              res.writeHead(401, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({
-                error: {
-                  message: "Invalid API key provided.",
-                  type: "invalid_request_error",
-                  code: "invalid_api_key"
-                }
-              }));
-              return;
-            }
-
-            const requestData = JSON.parse(body);
-            const messages = requestData.messages || [];
-            const stream = requestData.stream || false;
-
-            // Log the request body
-            logStream.write(`Body: ${JSON.stringify(requestData, null, 2)}\n`);
-
-            // Get the last user message
-            const lastMessage = messages.filter(msg => msg.role === 'user').pop();
-            if (!lastMessage) {
-              res.writeHead(400, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({
-                error: {
-                  message: "No user message found.",
-                  type: "invalid_request_error"
-                }
-              }));
-              return;
-            }
-
-            // Extract system prompt if present
-            const systemMessage = messages.find(msg => msg.role === 'system');
-            const systemPrompt = systemMessage ? systemMessage.content : null;
-
-            // Prepare context for the bot
-            const context = {
-              systemPrompt,
-              rawPayload: requestData
-            };
-
-            // Generate ELIZA response
-            const elizaResponse = eliza.respond(lastMessage.content, context);
-
-            // Send response (streaming or non-streaming)
-            streamResponse(res, elizaResponse, stream);
-
+            handleChatCompletion(req, res, Buffer.concat(chunks).toString('utf8'), eliza, logStream);
           } catch (error) {
-            res.writeHead(400, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({
-              error: {
-                message: "Invalid JSON in request body.",
-                type: "invalid_request_error"
-              }
-            }));
+            console.error('Failed to handle chat completion:', error);
+            if (res.headersSent) {
+              res.end();
+            } else {
+              sendError(res, 500, 'Internal server error.', { type: 'server_error' });
+            }
           }
         }, global.requestLatency);
       });
       return;
     }
 
-    // 404 for other endpoints
-    res.writeHead(404, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({
-      error: {
-        message: "Not found.",
-        type: "invalid_request_error"
-      }
-    }));
+    sendError(res, 404, 'Not found.');
   });
 
+  server.on('close', () => logStream.end());
   return server;
 }
 
