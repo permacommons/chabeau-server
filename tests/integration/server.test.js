@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { createServer } from '../../server.js';
 import { ElizaBot } from '../../eliza-bot.js';
+import { decodePng } from '../../lib/fake-image.js';
 
 describe('Server', () => {
   let server;
@@ -66,7 +67,7 @@ describe('Server', () => {
 
     it('should list models', async () => {
       const { data } = await (await fetch(`${baseUrl}/v1/models`)).json();
-      expect(data.map(model => model.id)).toEqual(['eliza-1.0']);
+      expect(data.map(model => model.id)).toEqual(['eliza-1.0', 'gpt-image-eliza']);
     });
 
     it('should answer CORS preflight requests', async () => {
@@ -190,6 +191,86 @@ describe('Server', () => {
 
       controller.abort();
       await vi.waitFor(() => expect(clearSpy).toHaveBeenCalled());
+    });
+  });
+
+  describe('Tool calls', () => {
+    const tools = [{ type: 'function', function: { name: 'lookup', parameters: {} } }];
+
+    it('should return tool calls', async () => {
+      const { choices: [choice] } = await (await ask('call lookup {"q": 1}', { tools })).json();
+      expect(choice.finish_reason).toBe('tool_calls');
+      expect(choice.message.content).toBeNull();
+      expect(choice.message.tool_calls).toMatchObject([
+        { type: 'function', function: { name: 'lookup', arguments: '{"q": 1}' } }
+      ]);
+    });
+
+    it('should stream tool calls in pieces', async () => {
+      const args = '{"query": "漢字🦊 and more"}';
+      const chunks = await readStream(await ask(`call lookup ${args}\ncall other {}`, { tools, stream: true }));
+      expect(chunks.at(-1).choices[0].finish_reason).toBe('tool_calls');
+
+      const calls = [];
+      for (const { index, id, function: { name, arguments: part } } of
+        chunks.flatMap(chunk => chunk.choices[0].delta.tool_calls ?? [])) {
+        calls[index] ??= { id, name, args: '' };
+        calls[index].args += part;
+      }
+      expect(calls).toMatchObject([{ name: 'lookup', args }, { name: 'other', args: '{}' }]);
+      expect(calls[0].id).not.toBe(calls[1].id);
+    });
+  });
+
+  describe('Images', () => {
+    const postImage = (endpoint, body, headers = { Authorization: 'Bearer test' }) =>
+      fetch(`${baseUrl}/v1/images/${endpoint}`, { method: 'POST', headers, body: JSON.stringify(body) });
+
+    async function readImageUrl(response) {
+      expect(response.status).toBe(200);
+      const { data, output_format } = await response.json();
+      expect(output_format).toBe('png');
+      expect(data).toHaveLength(1);
+      return `data:image/png;base64,${data[0].b64_json}`;
+    }
+
+    const decode = url => decodePng(Buffer.from(url.split(',')[1], 'base64'));
+
+    it('should generate an image and edit it', async () => {
+      const original = await readImageUrl(await postImage('generations', { prompt: 'a fox 96x64' }));
+      expect(decode(original)).toMatchObject({ width: 96, height: 64 });
+
+      const edited = await readImageUrl(await postImage('edits', {
+        prompt: 'add a hat', images: [{ image_url: original }]
+      }));
+      expect(decode(edited)).toMatchObject({ width: 96, height: 64 });
+      expect(edited).not.toBe(original);
+    });
+
+    it('should require a valid token', async () => {
+      const response = await postImage('generations', { prompt: 'x' }, { Authorization: 'Bearer badtoken' });
+      expect(response.status).toBe(401);
+    });
+
+    it.each([
+      ['a missing prompt', 'generations', {}, "'prompt'"],
+      ['no source images', 'edits', { prompt: 'x', images: [] }, "'images'"],
+      ['a remote URL', 'edits', { prompt: 'x', images: [{ image_url: 'https://example.com/a.png' }] }, 'images[0]'],
+      ['data that is not an image', 'edits', { prompt: 'x', images: [{ image_url: 'data:image/png;base64,aGVsbG8=' }] }, 'images[0]']
+    ])('should return 400 for %s', async (_, endpoint, body, message) => {
+      const response = await postImage(endpoint, body);
+      expect(response.status).toBe(400);
+      expect((await response.json()).error.message).toContain(message);
+    });
+
+    it('should shorten inline images in the request log', async () => {
+      const original = await readImageUrl(await postImage('generations', { prompt: 'logged' }));
+      await postImage('edits', { prompt: 'x', images: [{ image_url: original }] });
+      await vi.waitFor(async () => {
+        const log = await fs.readFile(path.join(tempDir, 'test.log'), 'utf8');
+        expect(log).toContain(`... (${original.length} characters)`);
+        expect(log).not.toContain(original);
+      });
     });
   });
 });

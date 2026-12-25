@@ -1,6 +1,6 @@
 # Chabeau Server
 
-A lightweight Node.js server providing an ELIZA chatbot through an OpenAI-compatible API. Perfect for testing chatbot applications without requiring an actual LLM.
+A lightweight Node.js server providing an ELIZA chatbot through an OpenAI-compatible API. Perfect for testing chatbot applications without requiring an actual LLM. A fake image model covers image generation and editing.
 
 ## Quick Start
 
@@ -48,6 +48,38 @@ Server runs on `http://localhost:3000` (set `PORT` environment variable to custo
     "total_tokens": 18
   }
 }
+```
+
+### Image Generation and Editing
+- `POST /v1/images/generations` - Generate an image from a `prompt`
+- `POST /v1/images/edits` - Edit up to 16 `images`, sent as JSON
+
+The fake image model is `gpt-image-eliza`. It uses the same authentication and simulated latency as chat, and returns one PNG as `data[0].b64_json`.
+
+- **Generated images** are colorful patterns. The same prompt always gives the same image.
+- **Edited images** show the source images side by side in a colored frame that depends on the prompt. Repeated edits add more frames, so you can tell which image was edited.
+- **Size** is 512x512 for generated images, and that of the first source for edits. Put a size of up to 4096x4096 in the prompt (`a red fox 1536x640`) or in the `size` field to change it.
+
+Source images must be base64 data URLs:
+
+```json
+{
+  "model": "gpt-image-eliza",
+  "prompt": "Add a hat",
+  "images": [{"image_url": "data:image/png;base64,..."}]
+}
+```
+
+Edits need 8-bit RGB or RGBA PNGs to show the source itself. JPEG, WebP and other PNG images are accepted, but appear as a pattern. Multipart form uploads, `file_id`, masks and `n` are not supported.
+
+To use the image model in Chabeau, set `image_protocol` for the server's provider in Chabeau's `config.toml`:
+
+```toml
+[[custom_providers]]
+id = "eliza"
+display_name = "ELIZA"
+base_url = "http://localhost:3000/v1"
+image_protocol = "openai-images"
 ```
 
 ### Other Endpoints
@@ -135,6 +167,30 @@ Multilingual content testing complex text rendering including CJK (Chinese ä¸­æ–
 
 **Note:** `^ansi-escapes` and `^control-characters` send live control characters. If your client doesn't sanitize them, they can garble your terminal; run `reset` to recover.
 
+### Tool Calls
+- `;` - Generate an image
+- `;;` - Generate an image, edit it, then view the result
+- `;;;` - Generate two images at once, combine them, view the result, then edit it while generating another image, and view both
+
+These run Chabeau's **Run prompt** and **View image** tools with the fake image model, using random subjects and sizes. Enable the tools with `/tools` first.
+
+- `tools` - List the tools offered in the request, with their arguments
+- `call <tool> <JSON arguments>` - Call a tool, then report what it returned
+
+Arguments go on the same line and can be left out if the tool needs none. Write several `call` lines to make the calls together, or put `then` between them to wait for the results first:
+
+```
+call builtin_run_prompt {"model": "gpt-image-eliza", "prompt": "a red fox"}
+then
+call builtin_run_prompt {"model": "gpt-image-eliza", "prompt": "add a hat", "input_images": ["$image"]}
+then
+call builtin_view_image {"images": ["$image"]}
+```
+
+`$image` stands for the newest image ID (`img_...`) in the conversation, `$image2` for the one before it, and so on. If the client sends images along with a tool result, the reply lists their type and dimensions.
+
+Tool names and arguments are not checked, so you can also test how a client handles unknown tools and malformed JSON. Tools are only called if the request offers some.
+
 ### API Debugging Commands
 - `system` - Returns the system prompt from the API request (if any) in a markdown code block
 - `raw` - Returns the complete raw API payload as formatted JSON in a markdown code block
@@ -156,6 +212,14 @@ curl -X POST http://localhost:3000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer test-token" \
   -d '{"model": "eliza-1.0", "messages": [{"role": "user", "content": "Hello!"}], "stream": true}'
+```
+
+```bash
+# Image generation
+curl -X POST http://localhost:3000/v1/images/generations \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer test-token" \
+  -d '{"model": "gpt-image-eliza", "prompt": "A red fox"}' | jq -r '.data[0].b64_json' | base64 -d > fox.png
 ```
 
 ### JavaScript
@@ -254,6 +318,8 @@ The server is organized into focused, single-responsibility modules:
 - **`eliza-bot.js`** - ELIZA chatbot implementation using ContentManager
 - **`lib/content-manager.js`** - Content loading and management system
 - **`lib/config-loader.js`** - TOML configuration file handling
+- **`lib/tool-calls.js`** - Tool call commands and replies to tool results
+- **`lib/fake-image.js`** - Fake image generation and editing, with PNG encoding and decoding
 - **`test-content/`** - Filesystem-based content organization
   - **`config.toml`** - Content system configuration
   - **`code-blocks/`** - Programming language examples by language
@@ -271,11 +337,11 @@ The server is organized into focused, single-responsibility modules:
 
 The server uses minimal dependencies:
 - **`smol-toml`** - TOML configuration file parsing
-- Node.js built-in modules (`http`, `fs`, `path`)
+- Node.js built-in modules (`http`, `fs`, `path`, `crypto`, `zlib`); `zlib.crc32` needs Node.js 22.2 or later
 
 ### Request Log
 
-The server appends every request, including headers and message bodies, to `eliza.log` in the working directory. Headers are logged unredacted, so don't send real API keys.
+The server appends every request, including headers and message bodies, to `eliza.log` in the working directory. Inline images are shortened. Headers are logged unredacted, so don't send real API keys.
 
 ### Modifying Content
 

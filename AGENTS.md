@@ -7,6 +7,8 @@
   - `server.js` – owns HTTP routing, authentication checks, response formatting, and SSE streaming.
   - `eliza-bot.js` – ELIZA pattern matching and response generation, delegating test content retrieval to helper classes.
   - `lib/content-manager.js` and `lib/config-loader.js` – handle filesystem-based test content and TOML configuration loading.
+  - `lib/tool-calls.js` – parses tool call commands and works out from the conversation which calls to make next.
+  - `lib/fake-image.js` – draws and edits the fake image model's PNGs without dependencies.
 - Tests live under `tests/` (Vitest) and exercise unit, integration, and validation behaviours.
 - Static test content and configuration live in `test-content/`.
 
