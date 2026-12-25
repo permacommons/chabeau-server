@@ -2,6 +2,7 @@ import http from 'http';
 import fs from 'fs';
 import { ElizaBot } from './eliza-bot.js';
 import { IMAGE_MODEL_ID, editImages, encodePng, generateImage, readImage } from './lib/fake-image.js';
+import { findUserMessage, getContentText, handleToolCommand } from './lib/tool-calls.js';
 
 const MODEL_ID = 'eliza-1.0';
 const MAX_SOURCE_IMAGES = 16;
@@ -23,8 +24,14 @@ function sendError(res, status, message, extra = {}) {
   sendJson(res, status, { error: { message, type: 'invalid_request_error', ...extra } });
 }
 
-function sendCompletion(res, content) {
-  const completionTokens = content.split(' ').length;
+// A reply has either `content` or `toolCalls`
+const getFinishReason = reply => (reply.toolCalls ? 'tool_calls' : 'stop');
+
+function sendCompletion(res, reply) {
+  const message = reply.toolCalls
+    ? { role: 'assistant', content: null, tool_calls: reply.toolCalls }
+    : { role: 'assistant', content: reply.content };
+  const completionTokens = (reply.content ?? JSON.stringify(reply.toolCalls)).split(' ').length;
   sendJson(res, 200, {
     id: `chatcmpl-${Date.now()}`,
     object: 'chat.completion',
@@ -32,8 +39,8 @@ function sendCompletion(res, content) {
     model: MODEL_ID,
     choices: [{
       index: 0,
-      message: { role: 'assistant', content },
-      finish_reason: 'stop'
+      message,
+      finish_reason: getFinishReason(reply)
     }],
     usage: {
       prompt_tokens: 10,
@@ -43,7 +50,19 @@ function sendCompletion(res, content) {
   });
 }
 
-function streamCompletion(res, content) {
+/** Split a reply into the deltas to stream, one per token. */
+function getDeltas({ content, toolCalls }) {
+  if (!toolCalls) {
+    // Tokens are words, each keeping its trailing space
+    return content.split(/(?<= )/).map(token => ({ content: token }));
+  }
+  return toolCalls.flatMap(({ function: { name, arguments: args }, ...call }, index) => [
+    { tool_calls: [{ index, ...call, function: { name, arguments: '' } }] },
+    ...args.match(/.{1,8}/gsu).map(part => ({ tool_calls: [{ index, function: { arguments: part } }] }))
+  ]);
+}
+
+function streamCompletion(res, reply) {
   const id = `chatcmpl-${Date.now()}`;
   const created = Math.floor(Date.now() / 1000);
   const sendChunk = (delta, finishReason = null) => {
@@ -62,43 +81,24 @@ function streamCompletion(res, content) {
     'Connection': 'keep-alive',
     ...CORS_HEADERS
   });
-  sendChunk({ role: 'assistant', content: '' });
+  sendChunk({ role: 'assistant', content: reply.toolCalls ? null : '' });
 
-  // Tokens are words, each keeping its trailing space
-  const tokens = content.split(/(?<= )/);
-  let tokenIndex = 0;
+  const deltas = getDeltas(reply);
+  let deltaIndex = 0;
   const interval = Math.max(1, Math.floor(BASE_TOKEN_INTERVAL_MS / global.streamingSpeedMultiplier));
 
   const timer = setInterval(() => {
-    if (tokenIndex < tokens.length) {
-      sendChunk({ content: tokens[tokenIndex++] });
+    if (deltaIndex < deltas.length) {
+      sendChunk(deltas[deltaIndex++]);
       return;
     }
     clearInterval(timer);
-    sendChunk({}, 'stop');
+    sendChunk({}, getFinishReason(reply));
     res.end('data: [DONE]\n\n');
   }, interval);
 
   // Stop generating if the client disconnects mid-stream
   res.on('close', () => clearInterval(timer));
-}
-
-/**
- * Get the text of a message's content, which the OpenAI API allows to be
- * either a string or an array of typed parts.
- * @returns {string|null} Text, or null if the content is neither
- */
-function getContentText(content) {
-  if (typeof content === 'string') {
-    return content;
-  }
-  if (Array.isArray(content)) {
-    return content
-      .filter(part => part?.type === 'text' && typeof part.text === 'string')
-      .map(part => part.text)
-      .join('\n');
-  }
-  return null;
 }
 
 /**
@@ -143,28 +143,30 @@ function handleChatCompletion(res, requestData, eliza) {
     return;
   }
 
-  const lastMessage = messages.filter(msg => msg?.role === 'user').pop();
-  if (!lastMessage) {
+  const userIndex = findUserMessage(messages);
+  if (userIndex === -1) {
     sendError(res, 400, 'No user message found.');
     return;
   }
 
-  const input = getContentText(lastMessage.content);
+  const input = getContentText(messages[userIndex].content);
   if (input === null) {
     sendError(res, 400, 'Message content must be a string or an array of content parts.');
     return;
   }
 
   const systemMessage = messages.find(msg => msg?.role === 'system');
-  const response = eliza.respond(input, {
-    systemPrompt: getContentText(systemMessage?.content),
-    rawPayload: requestData
-  });
+  const reply = handleToolCommand(requestData, userIndex) ?? {
+    content: eliza.respond(input, {
+      systemPrompt: getContentText(systemMessage?.content),
+      rawPayload: requestData
+    })
+  };
 
   if (requestData.stream) {
-    streamCompletion(res, response);
+    streamCompletion(res, reply);
   } else {
-    sendCompletion(res, response);
+    sendCompletion(res, reply);
   }
 }
 

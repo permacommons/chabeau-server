@@ -167,6 +167,30 @@ Multilingual content testing complex text rendering including CJK (Chinese ä¸­æ–
 
 **Note:** `^ansi-escapes` and `^control-characters` send live control characters. If your client doesn't sanitize them, they can garble your terminal; run `reset` to recover.
 
+### Tool Calls
+- `;` - Generate an image
+- `;;` - Generate an image, edit it, then view the result
+- `;;;` - Generate two images at once, combine them, view the result, then edit it while generating another image, and view both
+
+These run Chabeau's **Run prompt** and **View image** tools with the fake image model, using random subjects and sizes. Enable the tools with `/tools` first.
+
+- `tools` - List the tools offered in the request, with their arguments
+- `call <tool> <JSON arguments>` - Call a tool, then report what it returned
+
+Arguments go on the same line and can be left out if the tool needs none. Write several `call` lines to make the calls together, or put `then` between them to wait for the results first:
+
+```
+call builtin_run_prompt {"model": "gpt-image-eliza", "prompt": "a red fox"}
+then
+call builtin_run_prompt {"model": "gpt-image-eliza", "prompt": "add a hat", "input_images": ["$image"]}
+then
+call builtin_view_image {"images": ["$image"]}
+```
+
+`$image` stands for the newest image ID (`img_...`) in the conversation, `$image2` for the one before it, and so on. If the client sends images along with a tool result, the reply lists their type and dimensions.
+
+Tool names and arguments are not checked, so you can also test how a client handles unknown tools and malformed JSON. Tools are only called if the request offers some.
+
 ### API Debugging Commands
 - `system` - Returns the system prompt from the API request (if any) in a markdown code block
 - `raw` - Returns the complete raw API payload as formatted JSON in a markdown code block
@@ -294,6 +318,7 @@ The server is organized into focused, single-responsibility modules:
 - **`eliza-bot.js`** - ELIZA chatbot implementation using ContentManager
 - **`lib/content-manager.js`** - Content loading and management system
 - **`lib/config-loader.js`** - TOML configuration file handling
+- **`lib/tool-calls.js`** - Tool call commands and replies to tool results
 - **`lib/fake-image.js`** - Fake image generation and editing, with PNG encoding and decoding
 - **`test-content/`** - Filesystem-based content organization
   - **`config.toml`** - Content system configuration

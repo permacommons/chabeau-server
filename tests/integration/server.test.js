@@ -194,6 +194,34 @@ describe('Server', () => {
     });
   });
 
+  describe('Tool calls', () => {
+    const tools = [{ type: 'function', function: { name: 'lookup', parameters: {} } }];
+
+    it('should return tool calls', async () => {
+      const { choices: [choice] } = await (await ask('call lookup {"q": 1}', { tools })).json();
+      expect(choice.finish_reason).toBe('tool_calls');
+      expect(choice.message.content).toBeNull();
+      expect(choice.message.tool_calls).toMatchObject([
+        { type: 'function', function: { name: 'lookup', arguments: '{"q": 1}' } }
+      ]);
+    });
+
+    it('should stream tool calls in pieces', async () => {
+      const args = '{"query": "漢字🦊 and more"}';
+      const chunks = await readStream(await ask(`call lookup ${args}\ncall other {}`, { tools, stream: true }));
+      expect(chunks.at(-1).choices[0].finish_reason).toBe('tool_calls');
+
+      const calls = [];
+      for (const { index, id, function: { name, arguments: part } } of
+        chunks.flatMap(chunk => chunk.choices[0].delta.tool_calls ?? [])) {
+        calls[index] ??= { id, name, args: '' };
+        calls[index].args += part;
+      }
+      expect(calls).toMatchObject([{ name: 'lookup', args }, { name: 'other', args: '{}' }]);
+      expect(calls[0].id).not.toBe(calls[1].id);
+    });
+  });
+
   describe('Images', () => {
     const postImage = (endpoint, body, headers = { Authorization: 'Bearer test' }) =>
       fetch(`${baseUrl}/v1/images/${endpoint}`, { method: 'POST', headers, body: JSON.stringify(body) });
