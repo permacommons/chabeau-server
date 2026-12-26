@@ -5,11 +5,15 @@ import { ElizaBot } from './eliza-bot.js';
 import * as anthropicMessages from './lib/anthropic-messages.js';
 import { editImages, encodePng, generateImage, readImage } from './lib/fake-image.js';
 import * as openaiChat from './lib/openai-chat.js';
+import { PromptCache } from './lib/prompt-cache.js';
+import { limitReply } from './lib/reply.js';
 import { findUserMessage, getContentText, handleToolCommand } from './lib/tool-calls.js';
 
 const MAX_SOURCE_IMAGES = 16;
 const MAX_LOGGED_IMAGE_LENGTH = 100;
 const BASE_TOKEN_INTERVAL_MS = 20; // 50 tokens/second
+const THINKING = 'The user would like a reply. I should consider what they said and put my answer in the form of a question.';
+const REFUSAL = 'I can tell you more about that, but first';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -85,7 +89,21 @@ function shortenImage(key, value) {
     : value;
 }
 
-function handleChat(res, requestData, eliza, protocol) {
+/** Reply to a message, which may be a command. */
+function getReply(input, request, userIndex, eliza, requestData) {
+  if (input.trim() === 'refuse') {
+    return { content: REFUSAL, refused: true };
+  }
+  const systemMessage = request.messages.find(msg => msg?.role === 'system');
+  return handleToolCommand(request, userIndex) ?? {
+    content: eliza.respond(input, {
+      systemPrompt: getContentText(systemMessage?.content),
+      rawPayload: requestData
+    })
+  };
+}
+
+function handleChat(res, requestData, { eliza, promptCache }, protocol) {
   const { request, error } = protocol.parseRequest(requestData);
   if (error) {
     sendError(res, 400, error, protocol);
@@ -105,18 +123,21 @@ function handleChat(res, requestData, eliza, protocol) {
     return;
   }
 
-  const systemMessage = messages.find(msg => msg?.role === 'system');
-  const reply = handleToolCommand(request, userIndex) ?? {
-    content: eliza.respond(input, {
-      systemPrompt: getContentText(systemMessage?.content),
-      rawPayload: requestData
-    })
-  };
+  // `think` can go before any other message
+  const [, afterThink] = /^\s*think\s+(\S.*)$/s.exec(input) ?? [];
+  const message = afterThink ?? input;
+  const reply = limitReply({
+    ...getReply(message, {
+      ...request,
+      messages: messages.with(userIndex, { ...messages[userIndex], content: message })
+    }, userIndex, eliza, requestData),
+    ...(afterThink && protocol.supportsThinking(requestData) && { thinking: THINKING })
+  }, request.maxTokens);
 
   if (request.stream) {
-    streamReply(res, protocol.encodeStream(reply));
+    streamReply(res, protocol.encodeStream(reply, requestData, promptCache));
   } else {
-    sendJson(res, 200, protocol.encodeReply(reply));
+    sendJson(res, 200, protocol.encodeReply(reply, requestData, promptCache));
   }
 }
 
@@ -182,9 +203,10 @@ function createServer({ eliza = new ElizaBot(), logPath = 'eliza.log' } = {}) {
     console.error(`Request logging to ${logPath} failed:`, error.message);
   });
 
+  const context = { eliza, promptCache: new PromptCache() };
   const postHandlers = {
-    '/v1/chat/completions': (res, data) => handleChat(res, data, eliza, openaiChat),
-    '/v1/messages': (res, data) => handleChat(res, data, eliza, anthropicMessages),
+    '/v1/chat/completions': (res, data) => handleChat(res, data, context, openaiChat),
+    '/v1/messages': (res, data) => handleChat(res, data, context, anthropicMessages),
     '/v1/images/generations': handleImageGeneration,
     '/v1/images/edits': handleImageEdit
   };
