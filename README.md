@@ -50,7 +50,7 @@ Server runs on `http://localhost:3000` (set `PORT` environment variable to custo
 }
 ```
 
-Replies are cut off at `max_completion_tokens` or `max_tokens`, if set. Streams end with token usage if `stream_options` has `include_usage`.
+Replies are cut off at `max_completion_tokens` or `max_tokens`, if set. Streams end with token usage if `stream_options` has `include_usage`. As on OpenRouter, usage has a (made-up) `cost`, and the model list has a `context_length`.
 
 ### OpenAI Responses
 `POST /v1/responses` - OpenAI-compatible endpoint with the newer Responses format
@@ -108,6 +108,7 @@ It uses the same authentication and commands as Chat Completions, except for the
 - **Thought signatures** come with replies, in `extra_content.google.thought_signature`. Tool calls that run together only have one on the first call. If it isn't sent back with the results, the request fails, as with Gemini 3 and later. Only tool calls since the last user message are checked for missing signatures.
 - **Streamed tool calls** arrive whole and without an `index`, and the stream ends with the finish reason `stop`.
 - **Thoughts** start replies to messages that begin with `think`, if the request sets `include_thoughts` in `extra_body.google.thinking_config`. They are part of the text, between `<thought>` tags. As in the real API, `reasoning_effort` can't be used at the same time.
+- **Token usage** only counts thinking in `total_tokens`, not in `completion_tokens`.
 - **Errors** are wrapped in an array.
 
 Google's documentation only covers the signatures and how to request thoughts. The `<thought>` tags follow a [report](https://discuss.ai.google.dev/t/how-can-i-get-thinking-content-from-gemini-2-5-pro-or-flash-with-openai-sdk/93130). The rest follows [recorded](https://github.com/googleapis/python-genai/issues/2868) [responses](https://github.com/BerriAI/litellm/pull/54650), and may change. Gemini's native API is not supported.

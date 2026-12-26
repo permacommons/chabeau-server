@@ -326,7 +326,7 @@ describe('Anthropic Messages API', () => {
 
     it('should count thinking toward the limit', async () => {
       const reply = await (await ask('think Hi', { ...summarized, max_tokens: 3 })).json();
-      expect(reply).toMatchObject({ stop_reason: 'max_tokens', content: [{ type: 'thinking' }], usage: { output_tokens: 3 } });
+      expect(reply).toMatchObject({ stop_reason: 'max_tokens', content: [{ type: 'thinking' }], usage: { output_tokens: 3, output_tokens_details: { thinking_tokens: 3 } } });
       expect(reply.content).toHaveLength(1);
     });
 

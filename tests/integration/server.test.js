@@ -89,6 +89,7 @@ describe('Server', () => {
       expect(choice.finish_reason).toBe('length');
       expect(choice.message.content.trim().split(' ')).toHaveLength(5);
       expect(usage.completion_tokens).toBe(5);
+      expect(usage.cost).toBeGreaterThan(0);
     });
 
     it('should reject a bad limit', async () => {
