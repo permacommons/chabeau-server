@@ -231,6 +231,30 @@ describe('Server', () => {
   });
 
   describe('Failures', () => {
+    it.each([
+      ['/v1/responses', { input: 'fail thinking' }, { reasoning: { summary: 'auto' } }],
+      [
+        '/v1/messages',
+        { messages: [{ role: 'user', content: 'fail thinking' }], max_tokens: 99, model: 'eliza-1.0' },
+        { thinking: { type: 'adaptive', display: 'summarized' } }
+      ],
+      [
+        '/v1beta/openai/chat/completions',
+        { messages: [{ role: 'user', content: 'fail thinking' }] },
+        { extra_body: { google: { thinking_config: { include_thoughts: true } } } }
+      ]
+    ])('should refuse to show thinking from %s', async (path, body, option) => {
+      const post = data => fetch(`${baseUrl}${path}`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer test' },
+        body: JSON.stringify(data)
+      });
+      const refused = await post({ ...body, ...option });
+      expect(refused.status).toBe(400);
+      expect(await refused.text()).toContain('must be verified');
+      expect((await post(body)).status).toBe(200);
+    });
+
     it('should fail as often as asked, then reply and start over', async () => {
       const statuses = [];
       for (let i = 0; i < 4; i++) {

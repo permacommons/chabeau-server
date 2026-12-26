@@ -114,6 +114,29 @@ describe('Gemini OpenAI-compatible API', () => {
     expect((await send(signWith('skip_thought_signature_validator'))).status).toBe(200);
   });
 
+  it('should put thoughts into the text if they are requested', async () => {
+    const thinkingOptions = { extra_body: { google: { thinking_config: { include_thoughts: true } } } };
+    const messages = [{ role: 'user', content: 'think ^tabs-and-whitespace' }];
+    const text = eliza.contentManager.getTerminalEdgeCase('tabs-and-whitespace');
+    expect((await getMessage(await send(messages))).content).toBe(text);
+
+    const { content } = await getMessage(await send(messages, thinkingOptions));
+    const [, thoughts, answer] = /^<thought>([^<]+)<\/thought>(.*)$/s.exec(content);
+    expect(thoughts).toContain('I should consider');
+    expect(answer).toBe(text);
+
+    const chunks = await readStream(await send(messages, { ...thinkingOptions, stream: true }));
+    expect(chunks.map(({ choices }) => choices[0].delta.content).join('')).toBe(content);
+
+    const callOptions = { ...thinkingOptions, stream: true };
+    const withCalls = await readStream(await send([{ ...calls, content: `think ${calls.content}` }], callOptions));
+    const deltas = withCalls.map(({ choices }) => choices[0].delta);
+    expect(deltas.map(delta => delta.content ?? '').join('')).toBe(`<thought>${thoughts}</thought>`);
+    expect(deltas.flatMap(delta => delta.tool_calls ?? [])).toHaveLength(2);
+
+    await expectError(await send(messages, { ...thinkingOptions, reasoning_effort: 'low' }), 'reasoning_effort');
+  });
+
   it('should wrap errors in an array', async () => {
     await expectError(await send([calls], {}, 'badtoken'), 'API key', 401);
     await expectError(await fetch(`${baseUrl}/v1beta/openai/other`), 'Not found', 404);

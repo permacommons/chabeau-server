@@ -107,9 +107,10 @@ It uses the same authentication and commands as Chat Completions, except for the
 
 - **Thought signatures** come with replies, in `extra_content.google.thought_signature`. Tool calls that run together only have one on the first call. If it isn't sent back with the results, the request fails, as with Gemini 3 and later. Only tool calls since the last user message are checked for missing signatures.
 - **Streamed tool calls** arrive whole and without an `index`, and the stream ends with the finish reason `stop`.
+- **Thoughts** start replies to messages that begin with `think`, if the request sets `include_thoughts` in `extra_body.google.thinking_config`. They are part of the text, between `<thought>` tags. As in the real API, `reasoning_effort` can't be used at the same time.
 - **Errors** are wrapped in an array.
 
-Google's documentation only covers the signatures. The rest follows [recorded](https://github.com/googleapis/python-genai/issues/2868) [responses](https://github.com/BerriAI/litellm/pull/54650), and may change. Gemini's native API is not supported.
+Google's documentation only covers the signatures and how to request thoughts. The `<thought>` tags follow a [report](https://discuss.ai.google.dev/t/how-can-i-get-thinking-content-from-gemini-2-5-pro-or-flash-with-openai-sdk/93130). The rest follows [recorded](https://github.com/googleapis/python-genai/issues/2868) [responses](https://github.com/BerriAI/litellm/pull/54650), and may change. Gemini's native API is not supported.
 
 To use it with Chabeau, set `base_url = "http://localhost:3000/v1beta/openai"` for a custom provider.
 
@@ -234,7 +235,7 @@ Multilingual content testing complex text rendering including CJK (Chinese ä¸­æ–
 
 ### Limits, Refusals and Thinking
 - `refuse` - A reply that stops partway with a refusal (`refusal` or `content_filter`)
-- `think <message>` - Think before replying to the message, which can be another command, such as `think call ...` (not with Chat Completions, which just replies)
+- `think <message>` - Think before replying to the message, which can be another command, such as `think call ...` (Chat Completions just replies, and so does Gemini's API unless thoughts are requested)
 
 To test cut-off replies, set a low token limit in the client. Words count as one token each. Prompt tokens are estimated from the length of the prompt.
 
@@ -242,6 +243,7 @@ To test cut-off replies, set a low token limit in the client. Words count as one
 - `fail <status> [times] [after <seconds>]` - Fail with an HTTP status such as 429, 503 or 529, once or as often as given, then reply. `after` adds a `Retry-After` header.
 - `fail drop [times]` - Close the connection without a response
 - `fail stream [times]` - Start to stream, then report an overload before any text
+- `fail thinking` - Reject requests that ask for the text of the model's thinking, as OpenAI does if the organization isn't verified. Others get a reply.
 
 For example, `fail 529 2` fails twice if the client sends the same conversation again, and `fail 429 1 after 5` asks it to wait for five seconds. After the reply, the count starts over.
 
