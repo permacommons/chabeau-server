@@ -100,6 +100,19 @@ auth_mode = "anthropic"
 api_protocol = "anthropic-messages"
 ```
 
+### Gemini's OpenAI-Compatible API
+`POST /v1beta/openai/chat/completions` - Chat Completions as offered by the Gemini API
+
+It uses the same authentication and commands as Chat Completions, except for the image sequences (`;` to `;;;`), which need the fake image model. It differs where the real API does:
+
+- **Thought signatures** come with replies, in `extra_content.google.thought_signature`. Tool calls that run together only have one on the first call. If it isn't sent back with the results, the request fails, as with Gemini 3 and later. Only tool calls since the last user message are checked for missing signatures.
+- **Streamed tool calls** arrive whole and without an `index`, and the stream ends with the finish reason `stop`.
+- **Errors** are wrapped in an array.
+
+Google's documentation only covers the signatures. The rest follows [recorded](https://github.com/googleapis/python-genai/issues/2868) [responses](https://github.com/BerriAI/litellm/pull/54650), and may change. Gemini's native API is not supported.
+
+To use it with Chabeau, set `base_url = "http://localhost:3000/v1beta/openai"` for a custom provider.
+
 ### Image Generation and Editing
 - `POST /v1/images/generations` - Generate an image from a `prompt`
 - `POST /v1/images/edits` - Edit up to 16 `images`, sent as JSON
@@ -133,6 +146,7 @@ image_protocol = "openai-images"
 ```
 
 ### Other Endpoints
+- `GET /v1beta/openai/models` - List the model of the Gemini endpoint
 - `GET /v1/models` - List available models, in Anthropic's format if the request has an `anthropic-version` header
 - `GET /v1/models/<id>` - Get one model
 - `GET /health` - Health check
@@ -375,11 +389,11 @@ The server is organized into focused, single-responsibility modules:
 - **`eliza-bot.js`** - ELIZA chatbot implementation using ContentManager
 - **`lib/content-manager.js`** - Content loading and management system
 - **`lib/config-loader.js`** - TOML configuration file handling
-- **`lib/openai-chat.js`**, **`lib/openai-responses.js`**, **`lib/anthropic-messages.js`** - Request and response formats of the three chat APIs
+- **`lib/openai-chat.js`**, **`lib/openai-responses.js`**, **`lib/gemini-openai.js`**, **`lib/anthropic-messages.js`** - Request and response formats of the four chat APIs
 - **`lib/reply.js`** - What the formats have in common, including token counts and limits
 - **`lib/anthropic-prompt.js`** - Splits Anthropic prompts into blocks, for the next two
 - **`lib/prompt-cache.js`** - Simulated prompt caching
-- **`lib/thinking.js`** - Signing and checking of thinking blocks, and signatures for reasoning items
+- **`lib/thinking.js`** - Signing and checking of thinking blocks, and signatures for the other formats
 - **`lib/tool-calls.js`** - Tool call commands and replies to tool results
 - **`lib/fake-image.js`** - Fake image generation and editing, with PNG encoding and decoding
 - **`test-content/`** - Filesystem-based content organization
