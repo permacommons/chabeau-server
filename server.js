@@ -4,6 +4,7 @@ import fs from 'fs';
 import { ElizaBot } from './eliza-bot.js';
 import * as anthropicMessages from './lib/anthropic-messages.js';
 import { editImages, encodePng, generateImage, readImage } from './lib/fake-image.js';
+import { FailureCounter, getFailureMessage, parseFailCommand } from './lib/failures.js';
 import * as geminiOpenai from './lib/gemini-openai.js';
 import * as openaiChat from './lib/openai-chat.js';
 import * as openaiResponses from './lib/openai-responses.js';
@@ -97,6 +98,10 @@ function getReply(input, request, userIndex, eliza, requestData) {
   if (input.trim() === 'refuse') {
     return { content: REFUSAL, refused: true };
   }
+  const failure = parseFailCommand(input);
+  if (failure) {
+    return { content: `Failures before this reply: ${failure.times}` };
+  }
   const systemMessage = request.messages.find(msg => msg?.role === 'system');
   return handleToolCommand(request, userIndex) ?? {
     content: eliza.respond(input, {
@@ -106,7 +111,28 @@ function getReply(input, request, userIndex, eliza, requestData) {
   };
 }
 
-function handleChat(res, requestData, { eliza, promptCache }, protocol) {
+/** Fail the way a message asked for. */
+function sendFailure(res, { kind, retryAfter }, request, protocol, encodeStart) {
+  if (kind === 'drop') {
+    res.destroy();
+    return;
+  }
+  if (kind === 'stream' && request.stream) {
+    streamReply(res, {
+      start: encodeStart(),
+      tokens: [],
+      end: protocol.encodeStreamError(529, getFailureMessage(529), res.getHeader('request-id'))
+    });
+    return;
+  }
+  const status = kind === 'stream' ? 529 : kind;
+  if (retryAfter !== undefined) {
+    res.setHeader('Retry-After', retryAfter);
+  }
+  sendError(res, status, getFailureMessage(status), protocol);
+}
+
+function handleChat(res, requestData, { eliza, promptCache, failures }, protocol) {
   const { request, error } = protocol.parseRequest(requestData);
   if (error) {
     sendError(res, 400, error, protocol);
@@ -123,6 +149,13 @@ function handleChat(res, requestData, { eliza, promptCache }, protocol) {
   const input = getContentText(messages[userIndex].content);
   if (input === null) {
     sendError(res, 400, 'Message content must be a string or an array of content parts.', protocol);
+    return;
+  }
+
+  const failure = parseFailCommand(input);
+  if (failure && failures.shouldFail([res.req.url, messages], failure.times)) {
+    const encodeStart = () => protocol.encodeStream({ content: '' }, requestData, new PromptCache()).start;
+    sendFailure(res, failure, request, protocol, encodeStart);
     return;
   }
 
@@ -206,7 +239,7 @@ function createServer({ eliza = new ElizaBot(), logPath = 'eliza.log' } = {}) {
     console.error(`Request logging to ${logPath} failed:`, error.message);
   });
 
-  const context = { eliza, promptCache: new PromptCache() };
+  const context = { eliza, promptCache: new PromptCache(), failures: new FailureCounter() };
   const postHandlers = {
     '/v1/chat/completions': (res, data) => handleChat(res, data, context, openaiChat),
     '/v1/responses': (res, data) => handleChat(res, data, context, openaiResponses),

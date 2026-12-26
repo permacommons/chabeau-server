@@ -230,6 +230,44 @@ describe('Server', () => {
     });
   });
 
+  describe('Failures', () => {
+    it('should fail as often as asked, then reply and start over', async () => {
+      const statuses = [];
+      for (let i = 0; i < 4; i++) {
+        statuses.push((await ask('fail 529 2')).status);
+      }
+      expect(statuses).toEqual([529, 529, 200, 529]);
+    });
+
+    it('should say how long to wait', async () => {
+      const response = await ask('fail 429 1 after 7');
+      expect(response.status).toBe(429);
+      expect(response.headers.get('retry-after')).toBe('7');
+      expect((await response.json()).error.code).toBe('rate_limit_exceeded');
+    });
+
+    it('should drop the connection', async () => {
+      await expect(ask('fail drop')).rejects.toThrow();
+      expect((await ask('fail drop')).status).toBe(200);
+    });
+
+    it.each([
+      ['/v1/chat/completions', { messages: [{ role: 'user', content: 'fail stream' }] }, 'Overloaded'],
+      ['/v1/responses', { input: 'fail stream' }, '"type":"error"'],
+      ['/v1/messages', { messages: [{ role: 'user', content: 'fail stream' }], max_tokens: 99, model: 'eliza-1.0' }, 'overloaded_error'],
+      ['/v1beta/openai/chat/completions', { messages: [{ role: 'user', content: 'fail stream' }] }, 'Overloaded']
+    ])('should fail after the start of a stream from %s', async (path, body, expected) => {
+      const response = await fetch(`${baseUrl}${path}`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer test', 'x-api-key': 'test', 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ ...body, stream: true })
+      });
+      expect(response.status).toBe(200);
+      const events = (await response.text()).split('\n\n').filter(Boolean);
+      expect(events.at(-1)).toContain(expected);
+    });
+  });
+
   describe('Tool calls', () => {
     const tools = [{ type: 'function', function: { name: 'lookup', parameters: {} } }];
 

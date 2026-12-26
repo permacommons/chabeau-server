@@ -238,6 +238,13 @@ Multilingual content testing complex text rendering including CJK (Chinese ä¸­æ–
 
 To test cut-off replies, set a low token limit in the client. Words count as one token each. Prompt tokens are estimated from the length of the prompt.
 
+### Failures
+- `fail <status> [times] [after <seconds>]` - Fail with an HTTP status such as 429, 503 or 529, once or as often as given, then reply. `after` adds a `Retry-After` header.
+- `fail drop [times]` - Close the connection without a response
+- `fail stream [times]` - Start to stream, then report an overload before any text
+
+For example, `fail 529 2` fails twice if the client sends the same conversation again, and `fail 429 1 after 5` asks it to wait for five seconds. After the reply, the count starts over.
+
 ### Tool Calls
 - `;` - Generate an image
 - `;;` - Generate an image, edit it, then view the result
