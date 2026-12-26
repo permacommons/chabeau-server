@@ -120,7 +120,8 @@ describe('Gemini OpenAI-compatible API', () => {
     const text = eliza.contentManager.getTerminalEdgeCase('tabs-and-whitespace');
     expect((await getMessage(await send(messages))).content).toBe(text);
 
-    const { content } = await getMessage(await send(messages, thinkingOptions));
+    const { choices: [{ message: { content } }], usage } = await (await send(messages, thinkingOptions)).json();
+    expect(usage.total_tokens).toBeGreaterThan(usage.prompt_tokens + usage.completion_tokens);
     const [, thoughts, answer] = /^<thought>([^<]+)<\/thought>(.*)$/s.exec(content);
     expect(thoughts).toContain('I should consider');
     expect(answer).toBe(text);
