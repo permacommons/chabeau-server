@@ -1,12 +1,14 @@
 # Repository Agent Guidelines
 
 ## Architectural Overview
-- The project is a lightweight Node.js (ESM) server that exposes an OpenAI-compatible API backed by a classic ELIZA chatbot implementation.
+- The project is a lightweight Node.js (ESM) server that exposes OpenAI- and Anthropic-compatible APIs backed by a classic ELIZA chatbot implementation.
 - Core modules are:
   - `index.js` – starts the HTTP server.
-  - `server.js` – owns HTTP routing, authentication checks, response formatting, and SSE streaming.
+  - `server.js` – owns HTTP routing, authentication checks, and SSE streaming.
   - `eliza-bot.js` – ELIZA pattern matching and response generation, delegating test content retrieval to helper classes.
   - `lib/content-manager.js` and `lib/config-loader.js` – handle filesystem-based test content and TOML configuration loading.
+  - `lib/openai-chat.js` and `lib/anthropic-messages.js` – parse requests and encode replies, errors and model lists for one API each. They export the same functions, and requests are converted to OpenAI's format.
+  - `lib/reply.js` – what those two have in common.
   - `lib/tool-calls.js` – parses tool call commands and works out from the conversation which calls to make next.
   - `lib/fake-image.js` – draws and edits the fake image model's PNGs without dependencies.
 - Tests live under `tests/` (Vitest) and exercise unit, integration, and validation behaviours.

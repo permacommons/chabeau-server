@@ -1,6 +1,6 @@
 # Chabeau Server
 
-A lightweight Node.js server providing an ELIZA chatbot through an OpenAI-compatible API. Perfect for testing chatbot applications without requiring an actual LLM. A fake image model covers image generation and editing.
+A lightweight Node.js server providing an ELIZA chatbot through OpenAI- and Anthropic-compatible APIs. Perfect for testing chatbot applications without requiring an actual LLM. A fake image model covers image generation and editing.
 
 ## Quick Start
 
@@ -50,6 +50,32 @@ Server runs on `http://localhost:3000` (set `PORT` environment variable to custo
 }
 ```
 
+### Anthropic Messages
+`POST /v1/messages` - Anthropic-compatible chat endpoint
+
+**Authentication:** `x-api-key: <any-token>` or `Authorization: Bearer <any-token>` (use "badtoken" to test auth failures)
+
+```bash
+curl http://localhost:3000/v1/messages \
+  -H "Content-Type: application/json" \
+  -H "x-api-key: test-token" \
+  -H "anthropic-version: 2023-06-01" \
+  -d '{"model": "eliza-1.0", "max_tokens": 1024, "messages": [{"role": "user", "content": "Hello!"}]}'
+```
+
+The chat commands below work here too, including streaming and tool calls. The exception is the image sequences (`;` to `;;;`): they use the fake image model, which is only offered through the OpenAI-compatible API. As in the real API, `model`, `messages` and `max_tokens` are required, but the limit isn't applied. Thinking blocks and token counting are not supported.
+
+To use it with Chabeau, add a provider to its `config.toml`:
+
+```toml
+[[custom_providers]]
+id = "eliza-anthropic"
+display_name = "ELIZA (Anthropic)"
+base_url = "http://localhost:3000/v1"
+auth_mode = "anthropic"
+api_protocol = "anthropic-messages"
+```
+
 ### Image Generation and Editing
 - `POST /v1/images/generations` - Generate an image from a `prompt`
 - `POST /v1/images/edits` - Edit up to 16 `images`, sent as JSON
@@ -83,7 +109,8 @@ image_protocol = "openai-images"
 ```
 
 ### Other Endpoints
-- `GET /v1/models` - List available models
+- `GET /v1/models` - List available models, in Anthropic's format if the request has an `anthropic-version` header
+- `GET /v1/models/<id>` - Get one model
 - `GET /health` - Health check
 
 ## Testing Features
@@ -318,6 +345,8 @@ The server is organized into focused, single-responsibility modules:
 - **`eliza-bot.js`** - ELIZA chatbot implementation using ContentManager
 - **`lib/content-manager.js`** - Content loading and management system
 - **`lib/config-loader.js`** - TOML configuration file handling
+- **`lib/openai-chat.js`**, **`lib/anthropic-messages.js`** - Request and response formats of the two chat APIs
+- **`lib/reply.js`** - What the two formats have in common
 - **`lib/tool-calls.js`** - Tool call commands and replies to tool results
 - **`lib/fake-image.js`** - Fake image generation and editing, with PNG encoding and decoding
 - **`test-content/`** - Filesystem-based content organization
