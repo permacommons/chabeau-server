@@ -7,8 +7,8 @@
   - `server.js` – owns HTTP routing, authentication checks, and SSE streaming.
   - `eliza-bot.js` – ELIZA pattern matching and response generation, delegating test content retrieval to helper classes.
   - `lib/content-manager.js` and `lib/config-loader.js` – handle filesystem-based test content and TOML configuration loading.
-  - `lib/openai-chat.js` and `lib/anthropic-messages.js` – parse requests and encode replies, errors and model lists for one API each. They export the same functions, and requests are converted to OpenAI's format.
-  - `lib/reply.js` – what those two have in common, including token counts and limits.
+  - `lib/openai-chat.js`, `lib/openai-responses.js` and `lib/anthropic-messages.js` – parse requests and encode replies, errors and model lists for one API each. They export the same functions, and requests are converted to the format of Chat Completions.
+  - `lib/reply.js` – what those have in common, including token counts and limits.
   - `lib/prompt-cache.js` and `lib/thinking.js` – simulate Anthropic's prompt caching and thinking signatures, based on the blocks listed by `lib/anthropic-prompt.js`. The cache is the only state kept between requests.
   - `lib/tool-calls.js` – parses tool call commands and works out from the conversation which calls to make next.
   - `lib/fake-image.js` – draws and edits the fake image model's PNGs without dependencies.

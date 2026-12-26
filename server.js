@@ -5,6 +5,7 @@ import { ElizaBot } from './eliza-bot.js';
 import * as anthropicMessages from './lib/anthropic-messages.js';
 import { editImages, encodePng, generateImage, readImage } from './lib/fake-image.js';
 import * as openaiChat from './lib/openai-chat.js';
+import * as openaiResponses from './lib/openai-responses.js';
 import { PromptCache } from './lib/prompt-cache.js';
 import { limitReply } from './lib/reply.js';
 import { findUserMessage, getContentText, handleToolCommand } from './lib/tool-calls.js';
@@ -206,6 +207,7 @@ function createServer({ eliza = new ElizaBot(), logPath = 'eliza.log' } = {}) {
   const context = { eliza, promptCache: new PromptCache() };
   const postHandlers = {
     '/v1/chat/completions': (res, data) => handleChat(res, data, context, openaiChat),
+    '/v1/responses': (res, data) => handleChat(res, data, context, openaiResponses),
     '/v1/messages': (res, data) => handleChat(res, data, context, anthropicMessages),
     '/v1/images/generations': handleImageGeneration,
     '/v1/images/edits': handleImageEdit
@@ -217,7 +219,8 @@ function createServer({ eliza = new ElizaBot(), logPath = 'eliza.log' } = {}) {
     // The APIs share some paths, where only Anthropic's clients send a version
     const isAnthropic = path === '/v1/messages'
       || (!Object.hasOwn(postHandlers, path) && 'anthropic-version' in req.headers);
-    const protocol = isAnthropic ? anthropicMessages : openaiChat;
+    const openaiProtocol = path === '/v1/responses' ? openaiResponses : openaiChat;
+    const protocol = isAnthropic ? anthropicMessages : openaiProtocol;
     if (isAnthropic) {
       res.setHeader('request-id', `req_${crypto.randomBytes(12).toString('hex')}`);
     }
