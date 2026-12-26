@@ -4,7 +4,7 @@ import fs from 'fs';
 import { ElizaBot } from './eliza-bot.js';
 import * as anthropicMessages from './lib/anthropic-messages.js';
 import { editImages, encodePng, generateImage, readImage } from './lib/fake-image.js';
-import { FailureCounter, getFailureMessage, parseFailCommand } from './lib/failures.js';
+import { FailureCounter, THINKING_REFUSAL, getFailureMessage, parseFailCommand } from './lib/failures.js';
 import * as geminiOpenai from './lib/gemini-openai.js';
 import * as openaiChat from './lib/openai-chat.js';
 import * as openaiResponses from './lib/openai-responses.js';
@@ -99,6 +99,9 @@ function getReply(input, request, userIndex, eliza, requestData) {
     return { content: REFUSAL, refused: true };
   }
   const failure = parseFailCommand(input);
+  if (failure?.kind === 'thinking') {
+    return { content: "The request didn't ask to see my thinking." };
+  }
   if (failure) {
     return { content: `Failures before this reply: ${failure.times}` };
   }
@@ -153,6 +156,10 @@ function handleChat(res, requestData, { eliza, promptCache, failures }, protocol
   }
 
   const failure = parseFailCommand(input);
+  if (failure?.kind === 'thinking' && protocol.requestsThinkingText(requestData)) {
+    sendError(res, 400, THINKING_REFUSAL, protocol);
+    return;
+  }
   if (failure && failures.shouldFail([res.req.url, messages], failure.times)) {
     const encodeStart = () => protocol.encodeStream({ content: '' }, requestData, new PromptCache()).start;
     sendFailure(res, failure, request, protocol, encodeStart);
