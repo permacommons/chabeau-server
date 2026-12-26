@@ -1,18 +1,20 @@
 import http from 'http';
+import crypto from 'crypto';
 import fs from 'fs';
 import { ElizaBot } from './eliza-bot.js';
-import { IMAGE_MODEL_ID, editImages, encodePng, generateImage, readImage } from './lib/fake-image.js';
+import * as anthropicMessages from './lib/anthropic-messages.js';
+import { editImages, encodePng, generateImage, readImage } from './lib/fake-image.js';
+import * as openaiChat from './lib/openai-chat.js';
 import { findUserMessage, getContentText, handleToolCommand } from './lib/tool-calls.js';
 
-const MODEL_ID = 'eliza-1.0';
 const MAX_SOURCE_IMAGES = 16;
-const MAX_LOGGED_DATA_URI_LENGTH = 100;
+const MAX_LOGGED_IMAGE_LENGTH = 100;
 const BASE_TOKEN_INTERVAL_MS = 20; // 50 tokens/second
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key, anthropic-version, anthropic-beta, anthropic-dangerous-direct-browser-access'
 };
 
 function sendJson(res, status, payload) {
@@ -20,81 +22,29 @@ function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
-function sendError(res, status, message, extra = {}) {
-  sendJson(res, status, { error: { message, type: 'invalid_request_error', ...extra } });
+function sendError(res, status, message, protocol = openaiChat) {
+  sendJson(res, status, protocol.encodeError(status, message, res.getHeader('request-id')));
 }
 
-// A reply has either `content` or `toolCalls`
-const getFinishReason = reply => (reply.toolCalls ? 'tool_calls' : 'stop');
-
-function sendCompletion(res, reply) {
-  const message = reply.toolCalls
-    ? { role: 'assistant', content: null, tool_calls: reply.toolCalls }
-    : { role: 'assistant', content: reply.content };
-  const completionTokens = (reply.content ?? JSON.stringify(reply.toolCalls)).split(' ').length;
-  sendJson(res, 200, {
-    id: `chatcmpl-${Date.now()}`,
-    object: 'chat.completion',
-    created: Math.floor(Date.now() / 1000),
-    model: MODEL_ID,
-    choices: [{
-      index: 0,
-      message,
-      finish_reason: getFinishReason(reply)
-    }],
-    usage: {
-      prompt_tokens: 10,
-      completion_tokens: completionTokens,
-      total_tokens: 10 + completionTokens
-    }
-  });
-}
-
-/** Split a reply into the deltas to stream, one per token. */
-function getDeltas({ content, toolCalls }) {
-  if (!toolCalls) {
-    // Tokens are words, each keeping its trailing space
-    return content.split(/(?<= )/).map(token => ({ content: token }));
-  }
-  return toolCalls.flatMap(({ function: { name, arguments: args }, ...call }, index) => [
-    { tool_calls: [{ index, ...call, function: { name, arguments: '' } }] },
-    ...args.match(/.{1,8}/gsu).map(part => ({ tool_calls: [{ index, function: { arguments: part } }] }))
-  ]);
-}
-
-function streamCompletion(res, reply) {
-  const id = `chatcmpl-${Date.now()}`;
-  const created = Math.floor(Date.now() / 1000);
-  const sendChunk = (delta, finishReason = null) => {
-    res.write(`data: ${JSON.stringify({
-      id,
-      object: 'chat.completion.chunk',
-      created,
-      model: MODEL_ID,
-      choices: [{ index: 0, delta, finish_reason: finishReason }]
-    })}\n\n`);
-  };
-
+function streamReply(res, { start, tokens, end }) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
     'Connection': 'keep-alive',
     ...CORS_HEADERS
   });
-  sendChunk({ role: 'assistant', content: reply.toolCalls ? null : '' });
+  res.write(start);
 
-  const deltas = getDeltas(reply);
-  let deltaIndex = 0;
+  let tokenIndex = 0;
   const interval = Math.max(1, Math.floor(BASE_TOKEN_INTERVAL_MS / global.streamingSpeedMultiplier));
 
   const timer = setInterval(() => {
-    if (deltaIndex < deltas.length) {
-      sendChunk(deltas[deltaIndex++]);
+    if (tokenIndex < tokens.length) {
+      res.write(tokens[tokenIndex++]);
       return;
     }
     clearInterval(timer);
-    sendChunk({}, getFinishReason(reply));
-    res.end('data: [DONE]\n\n');
+    res.end(end);
   }, interval);
 
   // Stop generating if the client disconnects mid-stream
@@ -106,14 +56,11 @@ function streamCompletion(res, reply) {
  * either is unusable.
  * @returns {{data: any}|null} Parsed body, or null if an error was sent
  */
-function readRequest(req, res, body, logStream) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    sendError(res, 401, "You didn't provide an API key.", { code: 'invalid_api_key' });
-    return null;
-  }
-  if (authHeader === 'Bearer badtoken') {
-    sendError(res, 401, 'Invalid API key provided.', { code: 'invalid_api_key' });
+function readRequest(req, res, body, logStream, protocol) {
+  const apiKey = protocol.getApiKey(req.headers);
+  if (apiKey === null || apiKey === 'badtoken') {
+    const message = apiKey === null ? "You didn't provide an API key." : 'Invalid API key provided.';
+    sendError(res, 401, message, protocol);
     return null;
   }
 
@@ -121,52 +68,55 @@ function readRequest(req, res, body, logStream) {
   try {
     data = JSON.parse(body);
   } catch {
-    sendError(res, 400, 'Invalid JSON in request body.');
+    sendError(res, 400, 'Invalid JSON in request body.', protocol);
     return null;
   }
-  logStream.write(`Body: ${JSON.stringify(data, shortenDataUri, 2)}\n`);
+  logStream.write(`Body: ${JSON.stringify(data, shortenImage, 2)}\n`);
   return { data };
 }
 
 /** Keep inline images from flooding the request log. */
-function shortenDataUri(key, value) {
-  if (typeof value === 'string' && value.startsWith('data:') && value.length > MAX_LOGGED_DATA_URI_LENGTH) {
-    return `${value.slice(0, MAX_LOGGED_DATA_URI_LENGTH)}... (${value.length} characters)`;
-  }
-  return value;
+function shortenImage(key, value) {
+  // OpenAI's format has data URLs, Anthropic's has the bare data
+  const isImage = typeof value === 'string'
+    && (value.startsWith('data:') || (key === 'data' && this.type === 'base64'));
+  return isImage && value.length > MAX_LOGGED_IMAGE_LENGTH
+    ? `${value.slice(0, MAX_LOGGED_IMAGE_LENGTH)}... (${value.length} characters)`
+    : value;
 }
 
-function handleChatCompletion(res, requestData, eliza) {
-  const messages = requestData?.messages ?? [];
-  if (!Array.isArray(messages)) {
-    sendError(res, 400, "'messages' must be an array.");
+function handleChat(res, requestData, eliza, protocol) {
+  const { request, error } = protocol.parseRequest(requestData);
+  if (error) {
+    sendError(res, 400, error, protocol);
     return;
   }
 
+  const { messages } = request;
   const userIndex = findUserMessage(messages);
   if (userIndex === -1) {
-    sendError(res, 400, 'No user message found.');
+    sendError(res, 400, 'No user message found.', protocol);
     return;
   }
 
   const input = getContentText(messages[userIndex].content);
   if (input === null) {
-    sendError(res, 400, 'Message content must be a string or an array of content parts.');
+    sendError(res, 400, 'Message content must be a string or an array of content parts.', protocol);
     return;
   }
 
   const systemMessage = messages.find(msg => msg?.role === 'system');
-  const reply = handleToolCommand(requestData, userIndex) ?? {
+  const reply = handleToolCommand(request, userIndex) ?? {
     content: eliza.respond(input, {
       systemPrompt: getContentText(systemMessage?.content),
       rawPayload: requestData
     })
   };
 
-  if (requestData.stream) {
-    streamCompletion(res, reply);
+  if (request.stream) {
+    streamReply(res, protocol.encodeStream(reply));
   } else {
-    sendCompletion(res, reply);
+    sendJson(res, 200, protocol.encodeReply(reply));
   }
 }
 
@@ -233,7 +183,8 @@ function createServer({ eliza = new ElizaBot(), logPath = 'eliza.log' } = {}) {
   });
 
   const postHandlers = {
-    '/v1/chat/completions': (res, data) => handleChatCompletion(res, data, eliza),
+    '/v1/chat/completions': (res, data) => handleChat(res, data, eliza, openaiChat),
+    '/v1/messages': (res, data) => handleChat(res, data, eliza, anthropicMessages),
     '/v1/images/generations': handleImageGeneration,
     '/v1/images/edits': handleImageEdit
   };
@@ -241,6 +192,13 @@ function createServer({ eliza = new ElizaBot(), logPath = 'eliza.log' } = {}) {
   const server = http.createServer((req, res) => {
     const { method } = req;
     const path = req.url.split('?')[0];
+    // The APIs share some paths, where only Anthropic's clients send a version
+    const isAnthropic = path === '/v1/messages'
+      || (!Object.hasOwn(postHandlers, path) && 'anthropic-version' in req.headers);
+    const protocol = isAnthropic ? anthropicMessages : openaiChat;
+    if (isAnthropic) {
+      res.setHeader('request-id', `req_${crypto.randomBytes(12).toString('hex')}`);
+    }
 
     logStream.write(`${'-'.repeat(70)}\n[${new Date().toISOString()}] ${method} ${path}\nHeaders: ${JSON.stringify(req.headers, null, 2)}\n`);
 
@@ -256,18 +214,13 @@ function createServer({ eliza = new ElizaBot(), logPath = 'eliza.log' } = {}) {
     }
 
     if (path === '/v1/models' && method === 'GET') {
-      sendJson(res, 200, {
-        object: 'list',
-        data: [MODEL_ID, IMAGE_MODEL_ID].map(id => ({
-          id,
-          object: 'model',
-          created: 1677610602,
-          owned_by: 'eliza-org',
-          permission: [],
-          root: id,
-          parent: null
-        }))
-      });
+      sendJson(res, 200, protocol.encodeModelList());
+      return;
+    }
+
+    const model = protocol.models.find(({ id }) => path === `/v1/models/${id}`);
+    if (model && method === 'GET') {
+      sendJson(res, 200, model);
       return;
     }
 
@@ -282,7 +235,7 @@ function createServer({ eliza = new ElizaBot(), logPath = 'eliza.log' } = {}) {
             return;
           }
           try {
-            const request = readRequest(req, res, Buffer.concat(chunks).toString('utf8'), logStream);
+            const request = readRequest(req, res, Buffer.concat(chunks).toString('utf8'), logStream, protocol);
             if (request) {
               postHandlers[path](res, request.data);
             }
@@ -291,7 +244,7 @@ function createServer({ eliza = new ElizaBot(), logPath = 'eliza.log' } = {}) {
             if (res.headersSent) {
               res.end();
             } else {
-              sendError(res, 500, 'Internal server error.', { type: 'server_error' });
+              sendError(res, 500, 'Internal server error.', protocol);
             }
           }
         }, global.requestLatency);
@@ -299,7 +252,7 @@ function createServer({ eliza = new ElizaBot(), logPath = 'eliza.log' } = {}) {
       return;
     }
 
-    sendError(res, 404, 'Not found.');
+    sendError(res, 404, 'Not found.', protocol);
   });
 
   server.on('close', () => logStream.end());
