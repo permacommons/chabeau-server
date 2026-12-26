@@ -83,6 +83,42 @@ describe('Server', () => {
     });
   });
 
+  describe('Limits and usage', () => {
+    it.each(['max_tokens', 'max_completion_tokens'])('should cut replies off at %s', async field => {
+      const { choices: [choice], usage } = await (await ask('!', { [field]: 5 })).json();
+      expect(choice.finish_reason).toBe('length');
+      expect(choice.message.content.trim().split(' ')).toHaveLength(5);
+      expect(usage.completion_tokens).toBe(5);
+    });
+
+    it('should reject a bad limit', async () => {
+      expect((await ask('Hi', { max_tokens: 0 })).status).toBe(400);
+    });
+
+    it('should refuse on request', async () => {
+      const chunks = await readStream(await ask('refuse', { stream: true }));
+      expect(chunks.at(-1).choices[0].finish_reason).toBe('content_filter');
+      expect(joinContent(chunks)).not.toBe('');
+    });
+
+    it('should stream usage only if asked to', async () => {
+      const chunks = await readStream(await ask('Hello', { stream: true, stream_options: { include_usage: true } }));
+      const { choices, usage } = chunks.pop();
+      expect(choices).toEqual([]);
+      expect(usage.prompt_tokens).toBeGreaterThan(0);
+      expect(usage.total_tokens).toBe(usage.prompt_tokens + usage.completion_tokens);
+      expect(chunks.every(chunk => chunk.usage === null)).toBe(true);
+
+      const plain = await readStream(await ask('Hello', { stream: true }));
+      expect(plain.some(chunk => 'usage' in chunk)).toBe(false);
+    });
+
+    it('should answer without thinking', async () => {
+      const { choices: [{ message }] } = await (await ask('think system')).json();
+      expect(message).toEqual({ role: 'assistant', content: 'No system prompt was submitted.' });
+    });
+  });
+
   describe('Errors', () => {
     it.each([
       ['missing', {}],

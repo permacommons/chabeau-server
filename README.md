@@ -43,12 +43,14 @@ Server runs on `http://localhost:3000` (set `PORT` environment variable to custo
     "finish_reason": "stop"
   }],
   "usage": {
-    "prompt_tokens": 10,
+    "prompt_tokens": 12,
     "completion_tokens": 8,
-    "total_tokens": 18
+    "total_tokens": 20
   }
 }
 ```
+
+Replies are cut off at `max_completion_tokens` or `max_tokens`, if set. Streams end with token usage if `stream_options` has `include_usage`.
 
 ### Anthropic Messages
 `POST /v1/messages` - Anthropic-compatible chat endpoint
@@ -63,7 +65,10 @@ curl http://localhost:3000/v1/messages \
   -d '{"model": "eliza-1.0", "max_tokens": 1024, "messages": [{"role": "user", "content": "Hello!"}]}'
 ```
 
-The chat commands below work here too, including streaming and tool calls. The exception is the image sequences (`;` to `;;;`): they use the fake image model, which is only offered through the OpenAI-compatible API. As in the real API, `model`, `messages` and `max_tokens` are required, but the limit isn't applied. Thinking blocks and token counting are not supported.
+The chat commands below work here too, including streaming and tool calls. The exception is the image sequences (`;` to `;;;`): they use the fake image model, which is only offered through the OpenAI-compatible API. As in the real API, `model`, `messages` and `max_tokens` are required, and replies are cut off at that limit. The token counting endpoint is not supported.
+
+- **Prompt caching** works as in the real API: prompts are cached for five minutes at blocks marked with `cache_control`, and `usage` reports what was read and written. The one difference is that there is no minimum length, so short chats are cached too.
+- **Thinking** starts replies to messages that begin with `think`. Its text is empty unless the request sets `display` to `summarized`. Blocks sent back are checked as by current Claude models: changing them, or anything that came before them, is an error. The `block_binding` setting is not supported.
 
 To use it with Chabeau, add a provider to its `config.toml`:
 
@@ -193,6 +198,12 @@ Multilingual content testing complex text rendering including CJK (Chinese ä¸­æ–
 | `^wide-table` | Tables with more columns than fit |
 
 **Note:** `^ansi-escapes` and `^control-characters` send live control characters. If your client doesn't sanitize them, they can garble your terminal; run `reset` to recover.
+
+### Limits, Refusals and Thinking
+- `refuse` - A reply that stops partway with a refusal (`refusal` or `content_filter`)
+- `think <message>` - Think before replying to the message, which can be another command, such as `think call ...` (Anthropic API only; otherwise just replies)
+
+To test cut-off replies, set a low token limit in the client. Words count as one token each. Prompt tokens are estimated from the length of the prompt.
 
 ### Tool Calls
 - `;` - Generate an image
@@ -346,7 +357,10 @@ The server is organized into focused, single-responsibility modules:
 - **`lib/content-manager.js`** - Content loading and management system
 - **`lib/config-loader.js`** - TOML configuration file handling
 - **`lib/openai-chat.js`**, **`lib/anthropic-messages.js`** - Request and response formats of the two chat APIs
-- **`lib/reply.js`** - What the two formats have in common
+- **`lib/reply.js`** - What the two formats have in common, including token counts and limits
+- **`lib/anthropic-prompt.js`** - Splits Anthropic prompts into blocks, for the next two
+- **`lib/prompt-cache.js`** - Simulated prompt caching
+- **`lib/thinking.js`** - Signing and checking of thinking blocks
 - **`lib/tool-calls.js`** - Tool call commands and replies to tool results
 - **`lib/fake-image.js`** - Fake image generation and editing, with PNG encoding and decoding
 - **`test-content/`** - Filesystem-based content organization
