@@ -4,12 +4,14 @@ import fs from 'fs';
 import { ElizaBot } from './eliza-bot.js';
 import * as anthropicMessages from './lib/anthropic-messages.js';
 import { editImages, encodePng, generateImage, readImage } from './lib/fake-image.js';
+import * as geminiOpenai from './lib/gemini-openai.js';
 import * as openaiChat from './lib/openai-chat.js';
 import * as openaiResponses from './lib/openai-responses.js';
 import { PromptCache } from './lib/prompt-cache.js';
 import { limitReply } from './lib/reply.js';
 import { findUserMessage, getContentText, handleToolCommand } from './lib/tool-calls.js';
 
+const GEMINI_PATH = '/v1beta/openai';
 const MAX_SOURCE_IMAGES = 16;
 const MAX_LOGGED_IMAGE_LENGTH = 100;
 const BASE_TOKEN_INTERVAL_MS = 20; // 50 tokens/second
@@ -209,6 +211,7 @@ function createServer({ eliza = new ElizaBot(), logPath = 'eliza.log' } = {}) {
     '/v1/chat/completions': (res, data) => handleChat(res, data, context, openaiChat),
     '/v1/responses': (res, data) => handleChat(res, data, context, openaiResponses),
     '/v1/messages': (res, data) => handleChat(res, data, context, anthropicMessages),
+    [`${GEMINI_PATH}/chat/completions`]: (res, data) => handleChat(res, data, context, geminiOpenai),
     '/v1/images/generations': handleImageGeneration,
     '/v1/images/edits': handleImageEdit
   };
@@ -217,10 +220,13 @@ function createServer({ eliza = new ElizaBot(), logPath = 'eliza.log' } = {}) {
     const { method } = req;
     const path = req.url.split('?')[0];
     // The APIs share some paths, where only Anthropic's clients send a version
+    const isGemini = path.startsWith(`${GEMINI_PATH}/`);
     const isAnthropic = path === '/v1/messages'
-      || (!Object.hasOwn(postHandlers, path) && 'anthropic-version' in req.headers);
+      || (!isGemini && !Object.hasOwn(postHandlers, path) && 'anthropic-version' in req.headers);
     const openaiProtocol = path === '/v1/responses' ? openaiResponses : openaiChat;
-    const protocol = isAnthropic ? anthropicMessages : openaiProtocol;
+    const otherProtocol = isGemini ? geminiOpenai : openaiProtocol;
+    const protocol = isAnthropic ? anthropicMessages : otherProtocol;
+    const modelsPath = isGemini ? `${GEMINI_PATH}/models` : '/v1/models';
     if (isAnthropic) {
       res.setHeader('request-id', `req_${crypto.randomBytes(12).toString('hex')}`);
     }
@@ -238,12 +244,12 @@ function createServer({ eliza = new ElizaBot(), logPath = 'eliza.log' } = {}) {
       return;
     }
 
-    if (path === '/v1/models' && method === 'GET') {
+    if (path === modelsPath && method === 'GET') {
       sendJson(res, 200, protocol.encodeModelList());
       return;
     }
 
-    const model = protocol.models.find(({ id }) => path === `/v1/models/${id}`);
+    const model = protocol.models.find(({ id }) => path === `${modelsPath}/${id.replace(/^models\//, '')}`);
     if (model && method === 'GET') {
       sendJson(res, 200, model);
       return;
