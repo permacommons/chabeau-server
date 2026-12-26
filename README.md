@@ -52,6 +52,25 @@ Server runs on `http://localhost:3000` (set `PORT` environment variable to custo
 
 Replies are cut off at `max_completion_tokens` or `max_tokens`, if set. Streams end with token usage if `stream_options` has `include_usage`.
 
+### OpenAI Responses
+`POST /v1/responses` - OpenAI-compatible endpoint with the newer Responses format
+
+It uses the same authentication as Chat Completions.
+
+```bash
+curl http://localhost:3000/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer test-token" \
+  -d '{"model": "eliza-1.0", "input": "Hello!"}'
+```
+
+The chat commands below work here too, including streaming, tool calls and the image sequences. Text and image input, function tools, `instructions` and `max_output_tokens` (at least 16) are supported. Responses are not stored, so `store: true` and `previous_response_id` are errors.
+
+- **Tool calls** and their results must come in pairs, as in the real API.
+- **Reasoning** starts replies to messages that begin with `think`. Its text is empty unless the request sets `reasoning.summary`. Changing reasoning that is sent back is an error, and so is changing anything that came before it. In the second case, the real API may instead ignore the reasoning without an error.
+
+To use it with Chabeau, set `api_protocol = "openai-responses"` for the server's provider.
+
 ### Anthropic Messages
 `POST /v1/messages` - Anthropic-compatible chat endpoint
 
@@ -201,7 +220,7 @@ Multilingual content testing complex text rendering including CJK (Chinese ä¸­æ–
 
 ### Limits, Refusals and Thinking
 - `refuse` - A reply that stops partway with a refusal (`refusal` or `content_filter`)
-- `think <message>` - Think before replying to the message, which can be another command, such as `think call ...` (Anthropic API only; otherwise just replies)
+- `think <message>` - Think before replying to the message, which can be another command, such as `think call ...` (not with Chat Completions, which just replies)
 
 To test cut-off replies, set a low token limit in the client. Words count as one token each. Prompt tokens are estimated from the length of the prompt.
 
@@ -356,11 +375,11 @@ The server is organized into focused, single-responsibility modules:
 - **`eliza-bot.js`** - ELIZA chatbot implementation using ContentManager
 - **`lib/content-manager.js`** - Content loading and management system
 - **`lib/config-loader.js`** - TOML configuration file handling
-- **`lib/openai-chat.js`**, **`lib/anthropic-messages.js`** - Request and response formats of the two chat APIs
-- **`lib/reply.js`** - What the two formats have in common, including token counts and limits
+- **`lib/openai-chat.js`**, **`lib/openai-responses.js`**, **`lib/anthropic-messages.js`** - Request and response formats of the three chat APIs
+- **`lib/reply.js`** - What the formats have in common, including token counts and limits
 - **`lib/anthropic-prompt.js`** - Splits Anthropic prompts into blocks, for the next two
 - **`lib/prompt-cache.js`** - Simulated prompt caching
-- **`lib/thinking.js`** - Signing and checking of thinking blocks
+- **`lib/thinking.js`** - Signing and checking of thinking blocks, and signatures for reasoning items
 - **`lib/tool-calls.js`** - Tool call commands and replies to tool results
 - **`lib/fake-image.js`** - Fake image generation and editing, with PNG encoding and decoding
 - **`test-content/`** - Filesystem-based content organization
